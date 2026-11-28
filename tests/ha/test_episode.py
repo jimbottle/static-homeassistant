@@ -211,6 +211,20 @@ async def test_a_redirect_that_is_not_an_address_at_all_fails_the_episode(
         await read(hass, an_episode(), 0)
 
 
+@pytest.mark.parametrize(
+    "audio_url",
+    ["http://[::1/one.mp3", "https://shows.example:abc/one.mp3", "https://a\\b@c/one.mp3"],
+)
+@pytest.mark.parametrize("start_ms", [0, 600_000])
+async def test_an_audio_url_that_is_not_an_address_fails_the_episode(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, audio_url: str, start_ms: int
+) -> None:
+    # The schedule's own audioUrl, not a redirect: the same rule holds.
+    with pytest.raises(EpisodeFailedError):
+        await read(hass, an_episode(audio_url), start_ms)
+    assert aioclient_mock.call_count == 0
+
+
 async def test_a_redirect_loop_gives_up(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

@@ -177,10 +177,9 @@ class _Host:
 
     async def open(self, episode: Episode, start_ms: int) -> Source:
         url = episode.audio_url
-        named_mp3 = URL(url).path.lower().endswith(_MP3_NAMES)
-        if named_mp3 and start_ms <= MIN_SEEK_MS:
-            return Source(chunks=self.chunks(url, 0))
         try:
+            if URL(url).path.lower().endswith(_MP3_NAMES) and start_ms <= MIN_SEEK_MS:
+                return Source(chunks=self.chunks(url, 0))
             head = await self.ranged(url, 0, HEAD_BYTES)
             if head is None:  # no ranges: from the top
                 return Source(chunks=self.chunks(url, 0))
