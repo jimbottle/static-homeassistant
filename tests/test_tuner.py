@@ -21,7 +21,7 @@ from custom_components.static_radio.tuner import (
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-DIAL = ["Nature", "Work", "Learn", "News", "Weird", "Unite", "Make", "SHEILA B", "Sleep"]
+DIAL = ["News", "Work", "Learn", "Weird", "Nature", "SHEILA B", "Make", "Sleep", "Unite"]
 
 
 @pytest.fixture(scope="module", params=["2026-11-11", "2026-11-12"])
@@ -68,7 +68,7 @@ def test_stepping_goes_round_the_dial_in_both_directions(schedule: Schedule) -> 
 
     back = step(stations, stations[0].station_id, -1)
     assert back is stations[-1]  # and back from the first is the last
-    assert back.display_name == "Sleep"
+    assert back.display_name == "Unite"
     far = step(stations, stations[0].station_id, 2 * len(stations) + 1)
     assert far is stations[1]
 
@@ -82,7 +82,7 @@ def test_a_step_from_nowhere_lands_on_the_first_station(schedule: Schedule) -> N
 
 def test_an_unknown_name_is_answered_with_the_names_that_exist(schedule: Schedule) -> None:
     assert stations_reply(schedule.stations) == (
-        "Static's stations are Nature, Work, Learn, News, Weird, Unite, Make, SHEILA B and Sleep."
+        "Static's stations are News, Work, Learn, Weird, Nature, SHEILA B, Make, Sleep and Unite."
     )
-    assert stations_reply(schedule.stations[:1]) == "Static's stations are Nature."
+    assert stations_reply(schedule.stations[:1]) == "Static's stations are News."
     assert stations_reply(()) == "Static has no stations on the dial right now."

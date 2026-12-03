@@ -40,7 +40,7 @@ from custom_components.static_radio.schedule import Episode, live, parse_schedul
 START = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)  # inside the 2026-11-12 schedule's day
 SPEAKER = "media_player.kitchen_speaker"
 OTHER = "media_player.office_speaker"
-DIAL = ["Nature", "Work", "Learn", "News", "Weird", "Unite", "Make", "SHEILA B", "Sleep"]
+DIAL = ["News", "Work", "Learn", "Weird", "Nature", "SHEILA B", "Make", "Sleep", "Unite"]
 
 
 @pytest.fixture(autouse=True)

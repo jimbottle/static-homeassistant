@@ -8,6 +8,7 @@ bulletin's 30 s and across a loop wrap. tools/make_live_expected.py writes it.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from pathlib import Path
@@ -17,6 +18,7 @@ import jsonschema
 import pytest
 
 from custom_components.static_radio.schedule import (
+    APP_ORDER,
     BULLETIN_CAP_MS,
     GAP_MS,
     WRONG_DAY_MS,
@@ -45,10 +47,23 @@ def test_fixture_matches_the_published_schema() -> None:
     jsonschema.validate(RAW, SCHEMA)
 
 
-def test_stations_come_from_the_file_in_dial_order(schedule: Schedule) -> None:
-    by_dial = sorted(RAW["categories"].values(), key=lambda c: c["sort_index"])
-    assert [s.station_id for s in schedule.stations] == [c["id"] for c in by_dial]
-    assert [s.sort_index for s in schedule.stations] == list(range(len(by_dial)))
+def test_stations_come_from_the_file_in_the_apps_order(schedule: Schedule) -> None:
+    assert [s.station_id for s in schedule.stations] == list(APP_ORDER)
+    assert {s.station_id for s in schedule.stations} == {
+        c["id"] for c in RAW["categories"].values()
+    }
+
+
+def test_a_station_the_app_order_does_not_name_goes_last_by_sort_index() -> None:
+    raw = copy.deepcopy(RAW)
+    for new_id, sort_index in (("later_01", 11), ("new_01", 10)):
+        raw["categories"][new_id] = {
+            **raw["categories"]["news_01"],
+            "id": new_id,
+            "sort_index": sort_index,
+        }
+    ids = [s.station_id for s in parse_schedule(raw).stations]
+    assert ids == [*APP_ORDER, "new_01", "later_01"]
 
 
 def test_every_station_is_checked_at_five_or_more_instants(schedule: Schedule) -> None:

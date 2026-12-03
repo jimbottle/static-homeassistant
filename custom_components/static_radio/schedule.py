@@ -37,6 +37,21 @@ _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # Stations without a sort_index go to the end of the dial, as in Schedule.pm.
 _UNSORTED = 999
 
+# The dial in the order the Static app shows it, which is not sort_index
+# order. The owner chose to match the app. A station not named here goes
+# after these, in sort_index order, so a new station still appears.
+APP_ORDER = (
+    "news_01",
+    "work_01",
+    "learn_01",
+    "weird_01",
+    "nature_01",
+    "sheila_01",
+    "make_01",
+    "sleep_01",
+    "unite_01",
+)
+
 
 class ScheduleError(ValueError):
     """The schedule file cannot be used."""
@@ -173,12 +188,22 @@ def _episode(raw: dict[str, Any]) -> Episode:
     )
 
 
+def _dial_position(station: Station) -> tuple[int, int, str]:
+    """Where a station sits on the dial: the app's order first, then sort_index."""
+    try:
+        app = APP_ORDER.index(station.station_id)
+    except ValueError:
+        app = len(APP_ORDER)
+    return (app, station.sort_index, station.station_id)
+
+
 def parse_schedule(raw: dict[str, Any]) -> Schedule:
     """Build a Schedule from the decoded schedule-wear.json.
 
-    Stations are read from the file, never hard-coded, and ordered by
-    sort_index. Fields this code does not know are ignored, because new ones
-    can appear without a version change. Raises ScheduleError when there is
+    Stations are read from the file, never hard-coded, and ordered as the
+    Static app orders them (APP_ORDER), then by sort_index. Fields this code
+    does not know are ignored, because new ones can appear without a version
+    change. Raises ScheduleError when there is
     nothing playable in the file.
     """
     version = raw.get("schema_version")
@@ -219,7 +244,7 @@ def parse_schedule(raw: dict[str, Any]) -> Schedule:
 
     if not stations:
         raise ScheduleError("the schedule has no playable stations")
-    stations.sort(key=lambda s: (s.sort_index, s.station_id))
+    stations.sort(key=_dial_position)
 
     return Schedule(
         schema_version=int(version) if isinstance(version, int) else 0,

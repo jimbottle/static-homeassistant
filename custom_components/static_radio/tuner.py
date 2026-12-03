@@ -1,6 +1,7 @@
 """Which station a request means, and what to say when the station changes.
 
-Static's dial is the list of stations in the schedule, in sort_index order.
+Static's dial is the list of stations in the schedule, in the order the Static
+app shows them (schedule.APP_ORDER).
 This file answers three questions for anything that tunes (voice, a
 dashboard, a dial): which station is this name, which station is one step
 along the dial, and what is said aloud when the station changes.

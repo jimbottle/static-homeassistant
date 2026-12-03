@@ -219,7 +219,7 @@ async def test_asked_for_the_stations_it_names_every_one_in_dial_order(
     await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
 
     assert _said(await _ask(hass, INTENT_STATIONS, None)) == (
-        "Static's stations are Nature, Work, Learn, News, Weird, Unite, Make, SHEILA B and Sleep."
+        "Static's stations are News, Work, Learn, Weird, Nature, SHEILA B, Make, Sleep and Unite."
     )
 
 
@@ -254,8 +254,8 @@ async def test_a_missing_or_unknown_station_and_another_days_schedule(
             "Say which Static station, for example Static News."
         )
         assert _said(await _ask(hass, intent_type, "Jazz?")) == (
-            "Static's stations are Nature, Work, Learn, News, Weird, Unite, Make, "
-            "SHEILA B and Sleep."
+            "Static's stations are News, Work, Learn, Weird, Nature, SHEILA B, Make, "
+            "Sleep and Unite."
         )
 
     freezer.move_to(START + timedelta(hours=48))  # more than 30 h past its epoch

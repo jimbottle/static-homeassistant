@@ -199,7 +199,7 @@ async def test_after_a_double_press_each_click_is_a_station_and_the_volume_is_pu
     assert played == []  # not until the dial rests
     await _rest(hass, freezer, REST_S)
     # Never tuned before, so the first click lands on the first station.
-    assert _stations(played) == ["nature_01.flac"]
+    assert _stations(played) == ["news_01.flac"]
 
     await _turn(hass, 0.30)
     await _turn(hass, 0.30)  # two slow clicks, each put back in between
@@ -229,11 +229,11 @@ async def test_a_flick_is_counted_by_its_size_and_a_long_turn_goes_round_the_dia
 
     await _turn(hass, 0.40)  # three clicks in one update
     await _rest(hass, freezer, REST_S)
-    assert _stations(played)[1:] == ["weird_01.flac"]
+    assert _stations(played)[1:] == ["nature_01.flac"]
 
-    await _turn(hass, 0.75)  # ten clicks: past Sleep, round to Nature and one on
+    await _turn(hass, 0.75)  # ten clicks: past Unite, round to News and one on
     await _rest(hass, freezer, REST_S)
-    assert _stations(played)[2:] == ["unite_01.flac"]
+    assert _stations(played)[2:] == ["sheila_01.flac"]
 
 
 async def test_the_dial_goes_back_to_volume_when_it_has_been_left_alone(
@@ -395,12 +395,12 @@ async def test_a_load_that_never_finishes_does_not_hold_the_dial_for_good(
     try:
         hass.states.async_set(OWN, "idle", {"volume_level": 0.30})  # on one, to Learn
         await _rest_while_loading(hass, freezer, REST_S, lambda: len(asked) == 2)
-        hass.states.async_set(OWN, "idle", {"volume_level": 0.30})  # and one more, to News
+        hass.states.async_set(OWN, "idle", {"volume_level": 0.30})  # and one more, to Weird
         await _rest_while_loading(hass, freezer, REST_S)
-        assert asked[1:] == ["learn_01.flac"]  # News waits its turn
+        assert asked[1:] == ["learn_01.flac"]  # Weird waits its turn
 
         await _rest_while_loading(hass, freezer, TUNE_LIMIT_S, lambda: len(asked) == 3)
-        assert asked[1:] == ["learn_01.flac", "news_01.flac"]
+        assert asked[1:] == ["learn_01.flac", "weird_01.flac"]
     finally:
         stuck.set()
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -416,7 +416,7 @@ async def test_a_click_that_arrives_with_the_volume_being_put_back_is_still_coun
     await _set_up(hass, aioclient_mock, schedule_text)
     async_mock_service(hass, "media_player", "volume_set")  # asked for, but slow to land
     await hass.services.async_call(
-        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Nature"}, blocking=True
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
     )
     await _press(hass, freezer, "double_press")
 
@@ -425,7 +425,7 @@ async def test_a_click_that_arrives_with_the_volume_being_put_back_is_still_coun
     await _turn(hass, 0.35)  # put back to 0.25 and two more clicks, as one change
     await _turn(hass, 0.25)  # put back, and nothing else
     await _rest(hass, freezer, REST_S)
-    assert _stations(played)[1:] == ["make_01.flac"]  # six along from Nature
+    assert _stations(played)[1:] == ["make_01.flac"]  # six along from News
 
 
 async def test_a_device_that_can_speak_says_each_station_at_once_and_loads_the_one_stopped_on(
@@ -449,13 +449,13 @@ async def test_a_device_that_can_speak_says_each_station_at_once_and_loads_the_o
         await _turn(hass, 0.30)
         await _rest(hass, freezer, SAY_REST_S)
         await _rest(hass, freezer, 0.5)
-    assert [call.data["message"] for call in said] == ["Learn", "News", "Weird"]
+    assert [call.data["message"] for call in said] == ["Learn", "Weird", "Nature"]
     assert said[0].data["entity_id"] == VOICE
     assert said[0].data["preannounce"] is False
     assert len(played) == 1  # nothing loaded while the dial is still being turned
 
     await _rest(hass, freezer, TUNE_REST_S)
-    assert _stations(played)[1:] == ["weird_01.flac?quiet=1"]  # the name was said already
+    assert _stations(played)[1:] == ["nature_01.flac?quiet=1"]  # the name was said already
 
     # One click on and one back: both names are said, and nothing is loaded again.
     await _turn(hass, 0.30)
@@ -463,7 +463,7 @@ async def test_a_device_that_can_speak_says_each_station_at_once_and_loads_the_o
     await _turn(hass, 0.20)
     await _rest(hass, freezer, SAY_REST_S)
     await _rest(hass, freezer, TUNE_REST_S)
-    assert [call.data["message"] for call in said][3:] == ["Unite", "Weird"]
+    assert [call.data["message"] for call in said][3:] == ["SHEILA B", "Nature"]
     assert len(played) == 2
 
 
@@ -478,7 +478,7 @@ async def test_names_heard_out_one_by_one_load_only_the_station_stopped_on(
     await _set_up(hass, aioclient_mock, schedule_text, voice=True)
     said = async_mock_service(hass, "assist_satellite", "announce")
     await hass.services.async_call(
-        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Nature"}, blocking=True
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
     )
     await _press(hass, freezer, "double_press")
 
@@ -487,11 +487,11 @@ async def test_names_heard_out_one_by_one_load_only_the_station_stopped_on(
         await _turn(hass, 0.30)
         await _rest(hass, freezer, SAY_REST_S)
         await _rest(hass, freezer, 1.4 - SAY_REST_S)
-    assert [call.data["message"] for call in said] == ["Work", "Learn", "News", "Weird"]
+    assert [call.data["message"] for call in said] == ["Work", "Learn", "Weird", "Nature"]
     assert len(played) == 1
 
     await _rest(hass, freezer, TUNE_REST_S)
-    assert _stations(played)[1:] == ["weird_01.flac?quiet=1"]
+    assert _stations(played)[1:] == ["nature_01.flac?quiet=1"]
 
 
 async def test_a_click_on_from_the_last_station_comes_round_to_the_first(
@@ -505,16 +505,16 @@ async def test_a_click_on_from_the_last_station_comes_round_to_the_first(
     await _set_up(hass, aioclient_mock, schedule_text, voice=True)
     said = async_mock_service(hass, "assist_satellite", "announce")
     await hass.services.async_call(
-        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Sleep"}, blocking=True
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Unite"}, blocking=True
     )
     await _press(hass, freezer, "double_press")
 
-    # Sleep is the last station: two clicks on from it, heard out one by one.
+    # Unite is the last station: two clicks on from it, heard out one by one.
     for _ in range(2):
         await _turn(hass, 0.30)
         await _rest(hass, freezer, SAY_REST_S)
         await _rest(hass, freezer, 1.0)
-    assert [call.data["message"] for call in said] == ["Nature", "Work"]
+    assert [call.data["message"] for call in said] == ["News", "Work"]
 
     await _rest(hass, freezer, TUNE_REST_S)
     assert _stations(played)[1:] == ["work_01.flac?quiet=1"]
@@ -525,7 +525,7 @@ async def test_a_click_on_from_the_last_station_comes_round_to_the_first(
         await _turn(hass, 0.20)
         await _rest(hass, freezer, SAY_REST_S)
         await _rest(hass, freezer, 1.0)
-    assert [call.data["message"] for call in said][2:] == ["Nature", "Sleep"]
+    assert [call.data["message"] for call in said][2:] == ["News", "Unite"]
 
 
 async def test_the_volume_kept_does_not_follow_drift_or_the_end_of_the_range(
@@ -554,7 +554,7 @@ async def test_the_volume_kept_does_not_follow_drift_or_the_end_of_the_range(
     assert put_back[-1] == 0.02
     assert _volume(hass) == 0.02
     # A click down from the first station comes round to the last.
-    assert _stations(played)[1:] == ["sleep_01.flac"]
+    assert _stations(played)[1:] == ["unite_01.flac"]
 
 
 @pytest.fixture
@@ -603,7 +603,7 @@ async def test_custom_firmware_clicks_tune_with_no_double_press_and_no_volume_ch
         await _rest(hass, freezer, SAY_REST_S)
     await _press(hass, freezer, "dial_anticlockwise")
     await _rest(hass, freezer, SAY_REST_S)
-    assert [call.data["message"] for call in said] == ["Learn", "News", "Learn"]
+    assert [call.data["message"] for call in said] == ["Learn", "Weird", "Learn"]
     assert _state(hass, PLACE) == "3.0"  # Learn is the third station on the dial
 
     await _rest(hass, freezer, TUNE_REST_S)
@@ -631,9 +631,9 @@ async def test_custom_firmware_tunes_by_its_dial_only_while_static_plays(
     assert _state(hass, SWITCH) == "off"
 
     await hass.services.async_call(
-        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
     )
-    await _plays(hass, "playing", "Static News")
+    await _plays(hass, "playing", "Static Weird")
     assert _state(hass, SWITCH) == "on"
     assert _state(hass, PLACE) == "4.0"  # where the ring's LED is lit on the next turn
 
@@ -658,7 +658,7 @@ async def test_custom_firmware_is_shown_the_station_again_when_the_integration_r
 ) -> None:
     entry = await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
     await hass.services.async_call(
-        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
     )
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -668,7 +668,7 @@ async def test_custom_firmware_is_shown_the_station_again_when_the_integration_r
         "select", DOMAIN, f"{entry.entry_id}_{SPEAKER}_station"
     )
     assert selector is not None
-    mock_restore_cache(hass, [State(selector, "News")])
+    mock_restore_cache(hass, [State(selector, "Weird")])
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _state(hass, PLACE) == "4.0"
