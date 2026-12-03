@@ -15,9 +15,9 @@ import pytest
 from custom_components.static_radio.schedule import Schedule, parse_schedule
 from custom_components.static_radio.tuner import (
     find_station,
+    stations_reply,
     step,
     tuned_reply,
-    unknown_station_reply,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -81,8 +81,8 @@ def test_a_step_from_nowhere_lands_on_the_first_station(schedule: Schedule) -> N
 
 
 def test_an_unknown_name_is_answered_with_the_names_that_exist(schedule: Schedule) -> None:
-    assert unknown_station_reply(schedule.stations) == (
+    assert stations_reply(schedule.stations) == (
         "Static's stations are Nature, Work, Learn, News, Weird, Unite, Make, SHEILA B and Sleep."
     )
-    assert unknown_station_reply(schedule.stations[:1]) == "Static's stations are Nature."
-    assert unknown_station_reply(()) == "Static has no stations on the dial right now."
+    assert stations_reply(schedule.stations[:1]) == "Static's stations are Nature."
+    assert stations_reply(()) == "Static has no stations on the dial right now."

@@ -1,4 +1,4 @@
-"""The two voice intents: what is on, and the show's Support link.
+"""The voice intents that answer questions: the stations, what is on, and the Support link.
 
 Run against the first saved schedule that carries Support links itself, so
 the links are real ones and no show's feed is asked.
@@ -20,6 +20,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.static_radio.api import SCHEDULE_URL, Response
 from custom_components.static_radio.intents import (
+    INTENT_STATIONS,
     INTENT_SUPPORT_LINK,
     INTENT_WHATS_ON,
     spoken_link,
@@ -207,6 +208,21 @@ async def test_a_show_without_a_support_page_says_so_and_asks_no_feed(
     assert feeds_asked == []
 
 
+async def test_asked_for_the_stations_it_names_every_one_in_dial_order(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(START)
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+
+    assert _said(await _ask(hass, INTENT_STATIONS, None)) == (
+        "Static's stations are Nature, Work, Learn, News, Weird, Unite, Make, SHEILA B and Sleep."
+    )
+
+
 async def test_before_setup_the_intents_say_static_is_not_set_up(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -220,6 +236,7 @@ async def test_before_setup_the_intents_say_static_is_not_set_up(
     await hass.async_block_till_done()
 
     assert _said(await _ask(hass, INTENT_WHATS_ON, "News")) == "Static Radio is not set up."
+    assert _said(await _ask(hass, INTENT_STATIONS, None)) == "Static Radio is not set up."
 
 
 async def test_a_missing_or_unknown_station_and_another_days_schedule(

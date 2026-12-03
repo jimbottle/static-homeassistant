@@ -94,10 +94,12 @@ Every sentence has the word "Static" in it. Spoken to a speaker, it understands:
 - "play Static", and "play Static News" or "tune Static to Nature" for a station;
 - "next Static station" and "previous Static station";
 - "what's on Static";
+- "what stations are on Static", which names them all, in the order of Static's dial;
 - "what's the Static support link", and "send me the Static support link", which goes to
   the phone chosen on the Configure screen.
 
-Station names are Static's own and no others: no nicknames. No sentence names a speaker.
+Station names are Static's own and no others: no nicknames. The one short form is the
+name in Static's own listen address, so "Static Sheila" is SHEILA B. No sentence names a speaker.
 With one speaker chosen on the Configure screen, the music goes to it. With more than one,
 it goes to the speaker you spoke to: the one that is the same device as the microphone, or
 failing that the only one in the same area. Give each voice device and its speaker the same

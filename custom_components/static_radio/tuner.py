@@ -58,8 +58,12 @@ def tuned_reply(station: Station) -> str:
     return f"Playing Static {station.display_name}."
 
 
-def unknown_station_reply(stations: Sequence[Station]) -> str:
-    """Said when the name asked for is not one of Static's, listing the ones that are."""
+def stations_reply(stations: Sequence[Station]) -> str:
+    """Every station on the dial, in dial order, in one sentence.
+
+    The answer when a listener asks what the stations are, and when the name
+    asked for is not one of Static's.
+    """
     names = [station.display_name for station in stations]
     if not names:
         return "Static has no stations on the dial right now."

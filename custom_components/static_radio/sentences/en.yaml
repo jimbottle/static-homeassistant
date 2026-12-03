@@ -23,9 +23,11 @@
 # The station list is Static's dial as it stood on 2026-11-12, and a station
 # is asked for by Static's own name and no other: no nicknames, no synonyms.
 # The only extra entries are other spellings of the same spoken name, because
-# a speech recognizer writes what it hears ("Sheila Bee" for SHEILA B). Every
-# entry gives back the name exactly as Static writes it. A test compares the
-# list with the saved schedule, so a new station on the dial is noticed.
+# a speech recognizer writes what it hears ("Sheila Bee" for SHEILA B), and
+# the short name in Static's own listen address for a station ("sheila", from
+# staticradio.app/listen/sheila), because the recognizer often drops the "B".
+# Every entry gives back the name exactly as Static writes it. A test compares
+# the list with the saved schedule, so a new station on the dial is noticed.
 language: en
 intents:
   StaticPlay:
@@ -37,6 +39,7 @@ intents:
     data:
       - sentences:
           - "<static_start> <static> {static_station:station} [please]"
+          - "<static_start> <static> station {static_station:station} [please]"
           - "<static_start> [the] {static_station:station} station on <static> [please]"
           # "turn": what a recognizer wrote for "tune" at the speaker.
           - "(tune|turn|switch|change|set) <static> to {static_station:station} [please]"
@@ -70,6 +73,16 @@ intents:
           - "(what's|what is|whats) (on|playing on) <static> {static_station:station}"
           - "(what's|what is|whats) (on|playing on) [the] {static_station:station} station on <static>"
 
+  # Every station on the dial, read from the schedule.
+  StaticStations:
+    data:
+      - sentences:
+          - "(what|which) <static_stations> (are|are there) (on|for) <static>"
+          - "(what|which) <static_stations> does <static> have"
+          - "(what|which) <static> stations are there"
+          - "(what are|list|name|tell me) [all] [of] [the] <static> stations"
+          - "(what are|list|name|tell me) [all] [of] [the] <static_stations> (on|for) <static>"
+
   # The show's own Support page, read out.
   StaticSupportLink:
     data:
@@ -94,6 +107,7 @@ expansion_rules:
   # "Static" alone or "Static Radio". Recognizers also write "static's".
   static: "(static|static radio|static's)"
   static_start: "(play|put on|turn on|start|listen to)"
+  static_stations: "(stations|station options|station choices)"
 
 lists:
   static_station:
@@ -112,7 +126,7 @@ lists:
         out: "Unite"
       - in: "make"
         out: "Make"
-      - in: "(sheila b|sheila bee|sheila be|shiela b|sheila d|shieldy)"
+      - in: "(sheila b|sheila bee|sheila be|shiela b|sheila d|shieldy|sheila|shiela)"
         out: "SHEILA B"
       - in: "sleep"
         out: "Sleep"
