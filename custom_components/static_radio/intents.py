@@ -11,8 +11,10 @@ Each answers with the station's name as Static writes it, which is the
 owner's rule for every change of station. The stream then opens without
 saying it a second time.
 
-Three more answer questions and touch no audio:
+Four more answer questions and touch no audio:
 
+- StaticStations names every station on the dial, in dial order, read from
+  the schedule so a new station is named the day it appears.
 - StaticWhatsOn says the station, the show and the episode, and mentions that
   the show has a Support link when it does.
 - StaticSupportLink gives the show's Support link: spoken in a form that can
@@ -25,7 +27,7 @@ Three more answer questions and touch no audio:
 A question that names no station is about the one the speaker spoken to is
 tuned to.
 
-All three also return the episode's page and the Support link as whole addresses in
+The three about a show also return the episode's page and the Support link as whole addresses in
 the response's slots (episode_url, support_url). That is the part of a reply
 an assistant with a language model receives, so it can pass on the real link
 and not the shortened one that is spoken.
@@ -55,7 +57,7 @@ from .coordinator import StaticCoordinator
 from .feed import support_links
 from .schedule import Episode, Station
 from .tune import TuneError, async_tune, speaker_for, tuned_station
-from .tuner import find_station, tuned_reply, unknown_station_reply
+from .tuner import find_station, stations_reply, tuned_reply
 
 INTENT_PLAY = "StaticPlay"
 INTENT_TUNE = "StaticTune"
@@ -64,6 +66,7 @@ INTENT_PREVIOUS = "StaticPrevious"
 INTENT_WHATS_ON = "StaticWhatsOn"
 INTENT_SUPPORT_LINK = "StaticSupportLink"
 INTENT_SEND_SUPPORT_LINK = "StaticSendSupportLink"
+INTENT_STATIONS = "StaticStations"
 
 SLOT_STATION = "station"
 _SCHEMES = ("https://", "http://")
@@ -79,6 +82,7 @@ def async_setup_intents(hass: HomeAssistant) -> None:
     intent.async_register(hass, WhatsOnHandler())
     intent.async_register(hass, SupportLinkHandler())
     intent.async_register(hass, SendSupportLinkHandler())
+    intent.async_register(hass, StationsHandler())
 
 
 def spoken_link(url: str) -> str:
@@ -148,7 +152,7 @@ class _StaticHandler(intent.IntentHandler):
             station = find_station(coordinator.data.stations, str(said))
             if station is None:
                 # Only Static's own names are stations; say what they are.
-                return unknown_station_reply(coordinator.data.stations)
+                return stations_reply(coordinator.data.stations)
         else:
             # No station named: the one this speaker is tuned to, if it can be told.
             try:
@@ -230,6 +234,26 @@ class PreviousHandler(_TuneHandler):
     intent_type = INTENT_PREVIOUS
     by = -1
     description = "Tunes the speaker that was spoken to, to the previous Static Radio station."
+
+
+class StationsHandler(intent.IntentHandler):
+    """Names every station on Static's dial."""
+
+    intent_type = INTENT_STATIONS
+    description = (
+        "Lists every Static Radio station, by Static's own names, in the order of "
+        "Static's dial. Use this when asked what stations Static has."
+    )
+
+    async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
+        response: intent.IntentResponse = intent_obj.create_response()
+        loaded = intent_obj.hass.config_entries.async_loaded_entries(DOMAIN)
+        if not loaded:
+            response.async_set_speech("Static Radio is not set up.")
+            return response
+        coordinator: StaticCoordinator = loaded[0].runtime_data
+        response.async_set_speech(stations_reply(coordinator.data.stations))
+        return response
 
 
 class WhatsOnHandler(_StaticHandler):

@@ -93,7 +93,8 @@ provider. Do not build these without asking.
 - Spoken replies are one sentence, end in a period, and never end in a
   question mark. Sentence lists are prefixed `static_`.
 - A station is asked for by Static's own name for it and no other: no
-  nicknames or synonyms, only other spellings of the same spoken name. Every
+  nicknames or synonyms, only other spellings of the same spoken name and
+  the name in Static's own listen address (`/listen/sheila`). Every
   change of station is announced with that name as Static writes it
   (`tuner.py`).
 

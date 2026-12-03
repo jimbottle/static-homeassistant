@@ -39,7 +39,7 @@ from custom_components.static_radio.tune import (
 START = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)
 KITCHEN = "media_player.kitchen_speaker"
 OFFICE = "media_player.office_speaker"
-DIAL = ["Nature", "Work", "Learn", "News", "Weird", "Unite", "Make", "SHEILA B", "Sleep"]
+DIAL = ["News", "Work", "Learn", "Weird", "Nature", "SHEILA B", "Make", "Sleep", "Unite"]
 
 
 @pytest.fixture(autouse=True)
@@ -164,10 +164,10 @@ async def test_with_no_station_it_comes_back_to_the_last_one(
 ) -> None:
     await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
     await _tune(hass)  # never tuned: the first on the dial
-    assert "/nature_01.flac" in played[-1].data["media_content_id"]
-    await _tune(hass, station="Weird")
+    assert "/news_01.flac" in played[-1].data["media_content_id"]
+    await _tune(hass, station="Nature")
     await _tune(hass)
-    assert "/weird_01.flac" in played[-1].data["media_content_id"]
+    assert "/nature_01.flac" in played[-1].data["media_content_id"]
 
 
 async def test_a_name_that_is_not_statics_is_refused_with_the_real_names(
@@ -177,7 +177,7 @@ async def test_a_name_that_is_not_statics_is_refused_with_the_real_names(
     played: list[ServiceCall],
 ) -> None:
     await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
-    with pytest.raises(ServiceValidationError, match="Static's stations are Nature, Work"):
+    with pytest.raises(ServiceValidationError, match="Static's stations are News, Work"):
         await _tune(hass, station="Jazz")
     assert played == []
 
@@ -282,14 +282,14 @@ async def test_voice_tunes_and_names_the_station_and_the_stream_does_not_repeat_
 ) -> None:
     await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
 
-    assert await _say(hass, "StaticTune", "sheila b") == "Playing Static SHEILA B."
-    assert played[-1].data["media_content_id"].endswith("/sheila_01.flac?quiet=1")
-    assert await _say(hass, "StaticNext") == "Playing Static Sleep."
-    assert await _say(hass, "StaticNext") == "Playing Static Nature."
+    assert await _say(hass, "StaticTune", "sleep") == "Playing Static Sleep."
+    assert played[-1].data["media_content_id"].endswith("/sleep_01.flac?quiet=1")
+    assert await _say(hass, "StaticNext") == "Playing Static Unite."
+    assert await _say(hass, "StaticNext") == "Playing Static News."
+    assert await _say(hass, "StaticPrevious") == "Playing Static Unite."
     assert await _say(hass, "StaticPrevious") == "Playing Static Sleep."
-    assert await _say(hass, "StaticPrevious") == "Playing Static SHEILA B."
-    assert await _say(hass, "StaticPlay") == "Playing Static SHEILA B."
-    assert (await _say(hass, "StaticTune", "Jazz")).startswith("Static's stations are Nature")
+    assert await _say(hass, "StaticPlay") == "Playing Static Sleep."
+    assert (await _say(hass, "StaticTune", "Jazz")).startswith("Static's stations are News")
     assert len(played) == 6
 
 

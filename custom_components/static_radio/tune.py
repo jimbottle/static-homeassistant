@@ -32,7 +32,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import CONF_SPEAKERS, DOMAIN
 from .schedule import Station
-from .tuner import find_station, step, unknown_station_reply
+from .tuner import find_station, stations_reply, step
 
 if TYPE_CHECKING:
     from . import StaticConfigEntry
@@ -131,7 +131,7 @@ def pick_station(
     if name:
         named = find_station(stations, name)
         if named is None:
-            raise TuneError(unknown_station_reply(stations))
+            raise TuneError(stations_reply(stations))
         return named
     if by:
         # Never None here: the dial has stations.

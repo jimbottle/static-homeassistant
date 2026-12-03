@@ -34,6 +34,7 @@ INTENT_NAMES = {
     "StaticWhatsOn",
     "StaticSupportLink",
     "StaticSendSupportLink",
+    "StaticStations",
 }
 
 
@@ -76,6 +77,20 @@ def _match(pack: hassil.Intents, said: str) -> tuple[str, dict[str, Any]] | None
         ("Play static shieldy.", "StaticTune", {"station": "SHEILA B"}),
         ("Turn static to weird.", "StaticTune", {"station": "Weird"}),
         ("Switch to static learn.", "StaticTune", {"station": "Learn"}),
+        # Heard at the speaker, 2026-12-02: the recognizer dropped the "B",
+        # and "station" came before the name.
+        ("Change to Static Sheila.", "StaticTune", {"station": "SHEILA B"}),
+        ("Play static radio station Sheila.", "StaticTune", {"station": "SHEILA B"}),
+        ("play static station news", "StaticTune", {"station": "News"}),
+        ("What's on Static Sheila?", "StaticWhatsOn", {"station": "SHEILA B"}),
+        # Every station, named. The first was heard at the speaker, 2026-12-02.
+        ("What station options are there for static?", "StaticStations", {}),
+        ("What stations are on Static?", "StaticStations", {}),
+        ("which stations does static radio have", "StaticStations", {}),
+        ("What Static stations are there?", "StaticStations", {}),
+        ("List all the Static stations.", "StaticStations", {}),
+        ("what are static's stations", "StaticStations", {}),
+        ("Tell me all of the stations on Static.", "StaticStations", {}),
         ("Next Static station.", "StaticNext", {}),
         ("go to the next static station", "StaticNext", {}),
         ("Previous Static station.", "StaticPrevious", {}),
@@ -124,6 +139,9 @@ def test_what_a_listener_says_reaches_its_intent(
         "play the classical station",
         "play jazz on the radio",
         "play the radio station nature",
+        "what stations are there",
+        "what stations are on the radio",
+        "list the stations",
         "turn on the radio",
         "what's on the radio",
         # Music.
@@ -175,7 +193,6 @@ def test_what_a_listener_says_reaches_its_intent(
         "play static jazz",
         "play static learning",
         "play static united",
-        "tune static to sheila",
         "play static the news",
         "tune static to 91.9",
     ],
