@@ -1,14 +1,17 @@
 """The voice intents that answer questions: the stations, what is on, and the Support link.
 
 Run against the first saved schedule that carries Support links itself, so
-the links are real ones and no show's feed is asked.
+the links are real ones and no show's feed is asked. Every reply is checked
+to be one sentence, including over titles written to break one.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -20,9 +23,12 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 from custom_components.static_radio.api import SCHEDULE_URL, Response
 from custom_components.static_radio.intents import (
+    INTENT_SEND_SUPPORT_LINK,
     INTENT_STATIONS,
     INTENT_SUPPORT_LINK,
     INTENT_WHATS_ON,
+    TITLE_MAX_CHARS,
+    _plain,
     spoken_link,
 )
 from custom_components.static_radio.schedule import Episode, live, parse_schedule
@@ -87,10 +93,11 @@ async def _ask(hass: HomeAssistant, intent_type: str, station: str | None) -> in
 
 def _said(response: intent.IntentResponse) -> str:
     said: str = response.speech["plain"]["speech"]
-    # The house rule for every reply: one sentence, a period, never a question.
-    assert said.endswith(".")
-    assert "?" not in said
-    assert "\n" not in said
+    # The rule for every reply: one sentence, a period, never a question.
+    assert said.endswith("."), said
+    assert not set("?!|\n") & set(said), said
+    # A period after a word ends a sentence; "D. Wolff" and "St. Louis" do not.
+    assert not re.search(r"[a-z]{2}\.\s", said), said
     return said
 
 
@@ -264,13 +271,93 @@ async def test_a_missing_or_unknown_station_and_another_days_schedule(
     )
 
 
+# -- titles as the shows write them -------------------------------------------
+
+LONG_TITLE = "An archive recording " + "of a very long title " * 16
+HOSTILE = (  # (feedTitle, title): what feeds write, made to break a one-sentence reply
+    ("Live Well. Be Wise", "What Happens To Economy? | Steve Hanke"),
+    ("Democracy Now!", "Democracy Now! 2026-11-12 Thursday"),
+    ("", "???"),
+    ("Show\nwith a line break", "Is it over?! Part 2..."),
+    (LONG_TITLE, LONG_TITLE),
+    ("¿Qué pasa?", "Economic Update with Richard D. Wolff. St. Louis edition"),
+)
+TRACKED = "https://www.patreon.com/show?utm_medium=unknown&utm_source=join_link#tiers"
+
+
+@pytest.mark.parametrize(
+    ("title", "said"),
+    [
+        ("Live Well. Be Wise", "Live Well, Be Wise"),
+        ("What Happens To Economy? | Steve Hanke", "What Happens To Economy, Steve Hanke"),
+        ("Democracy Now! 2026-11-12 Thursday", "Democracy Now, 2026-11-12 Thursday"),
+        ("Economic Update with Richard D. Wolff", "Economic Update with Richard D. Wolff"),
+        ("St. Louis on Air", "St. Louis on Air"),
+        ("Wait... what?!", "Wait, what"),
+        ("1,000 Days | Part 2", "1,000 Days, Part 2"),
+        ("line one\n\nline two", "line one line two"),
+        ("¿Qué pasa? Nada.", "Qué pasa, Nada"),
+        ("???", ""),
+        ("x" * 400, "x" * TITLE_MAX_CHARS),
+    ],
+)
+def test_a_title_is_made_to_fit_in_one_sentence(title: str, said: str) -> None:
+    assert _plain(title) == said
+
+
+def test_a_long_title_is_cut_at_a_word() -> None:
+    said = _plain(LONG_TITLE)
+    assert len(said) <= TITLE_MAX_CHARS
+    assert LONG_TITLE.startswith(said)
+    assert LONG_TITLE[len(said)] == " "
+
+
+def _with_hostile_titles(schedule_text: str, when: datetime) -> tuple[str, dict[str, Episode]]:
+    """The schedule with every show live at that instant retitled, and what is live."""
+    raw: dict[str, Any] = json.loads(schedule_text)
+    on_air = _on_air(schedule_text, when)
+    shows = [(n, e) for n, e in sorted(on_air.items()) if not e.is_bulletin]
+    assert len(shows) >= len(HOSTILE)
+    for place, (name, episode) in enumerate(shows):
+        feed_title, title = HOSTILE[place % len(HOSTILE)]
+        station = next(s for s in raw["categories"].values() if s["display_name"] == name)
+        for raw_episode in station["episodes"]:
+            if raw_episode["episodeId"] == episode.episode_id:
+                raw_episode.update({"feedTitle": feed_title, "title": title, "supportUrl": TRACKED})
+    return json.dumps(raw), on_air
+
+
+async def test_every_reply_is_one_sentence_whatever_the_titles_hold(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(START)
+    doctored, on_air = _with_hostile_titles(schedule_text_with_links, START)
+    await _set_up(hass, entry, aioclient_mock, doctored)
+
+    longest = len("Static SHEILA B is playing , , and the show has a Support link.")
+    for name, episode in on_air.items():
+        whats_on = _said(await _ask(hass, INTENT_WHATS_ON, name))
+        assert len(whats_on) <= longest + 2 * TITLE_MAX_CHARS, whats_on
+        for intent_type in (INTENT_SUPPORT_LINK, INTENT_SEND_SUPPORT_LINK):
+            said = _said(await _ask(hass, intent_type, name))
+            if not episode.is_bulletin:
+                assert said.endswith(" at patreon.com/show."), said
+                assert not said.startswith(("You can support ,", "You can support  ")), said
+
+
 @pytest.mark.parametrize(
     ("url", "spoken"),
     [
         ("https://www.patreon.com/example/", "patreon.com/example"),
         ("http://example.org", "example.org"),
-        ("https://example.com/a/b?c=1", "example.com/a/b?c=1"),
+        ("https://example.com/a/b?c=1", "example.com/a/b"),
+        ("https://www.patreon.com/x?utm_source=join_link&utm_medium=web", "patreon.com/x"),
+        ("https://example.org/give/#tiers", "example.org/give"),
     ],
 )
-def test_a_link_is_said_without_its_scheme(url: str, spoken: str) -> None:
+def test_a_link_is_said_without_its_scheme_or_query(url: str, spoken: str) -> None:
     assert spoken_link(url) == spoken

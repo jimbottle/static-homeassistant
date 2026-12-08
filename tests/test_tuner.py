@@ -1,6 +1,6 @@
 """tuner.py: stations by Static's own names, steps along the dial, and what is said.
 
-The owner's two rules are the point of these tests: a station answers only to
+Two rules are the point of these tests: a station answers only to
 the name Static gives it, and every change of station is announced with that
 name exactly as Static writes it.
 """

@@ -28,6 +28,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.util import slugify
 
 from .const import (
     CONF_ANNOUNCE,
@@ -41,9 +42,12 @@ from .const import (
     STATIC_URL,
     TITLE,
 )
+from .tune import speaker_name
 
 NO_PHONE = "none"  # the choice that means "send Support links nowhere"
 PHONE_PREFIX = "mobile_app_"  # how the Home Assistant app names a phone's notify action
+MOBILE_APP = "mobile_app"  # the Home Assistant app's integration: one entry per phone
+MOBILE_APP_NAME = "device_name"  # in that entry's data: the name the phone was given
 
 
 class StaticConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -71,6 +75,7 @@ class StaticOptionsFlow(OptionsFlowWithReload):
 
     def __init__(self) -> None:
         self._chosen: dict[str, Any] = {}
+        self._fields_by_speaker: dict[str, str] = {}
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Which speakers, and which phone."""
@@ -98,6 +103,7 @@ class StaticOptionsFlow(OptionsFlowWithReload):
         current_phone = options.get(CONF_NOTIFY_SERVICE, NO_PHONE)
         if current_phone not in phones:
             phones.append(current_phone)  # keep a choice whose phone is offline just now
+        labels = self._phone_names()
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -107,7 +113,10 @@ class StaticOptionsFlow(OptionsFlowWithReload):
                 ),
                 vol.Optional(CONF_NOTIFY_SERVICE, default=current_phone): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=phones,
+                        options=[
+                            selector.SelectOptionDict(value=phone, label=labels.get(phone, phone))
+                            for phone in phones
+                        ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                         translation_key=CONF_NOTIFY_SERVICE,
                     )
@@ -119,12 +128,40 @@ class StaticOptionsFlow(OptionsFlowWithReload):
         )
         return self.async_show_form(step_id="init", data_schema=schema)
 
+    def _phone_names(self) -> dict[str, str]:
+        """Each phone's notify action, and the name the phone was given in its app.
+
+        The Home Assistant app names the action mobile_app_ and the phone's
+        name made into an id, so a phone is shown by the name and not the id.
+        """
+        names: dict[str, str] = {}
+        for app in self.hass.config_entries.async_entries(MOBILE_APP):
+            name = str(app.data.get(MOBILE_APP_NAME) or app.title)
+            names[slugify(f"{PHONE_PREFIX}{name}")] = name
+        return names
+
+    def _fields(self) -> dict[str, str]:
+        """Each chosen speaker's field on the next two forms, which is its label: its name.
+
+        A field with no translation is shown by its key, so the key is what
+        the speaker is called. Two speakers of the same name have their ids added.
+        """
+        if not self._fields_by_speaker:
+            speakers: list[str] = self._chosen[CONF_SPEAKERS]
+            names = {speaker: speaker_name(self.hass, speaker) for speaker in speakers}
+            shared = {name for name in names.values() if list(names.values()).count(name) > 1}
+            self._fields_by_speaker = {
+                speaker: f"{name} ({speaker})" if name in shared else name
+                for speaker, name in names.items()
+            }
+        return self._fields_by_speaker
+
     async def async_step_leads(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """A lead for each speaker, in milliseconds."""
-        speakers: list[str] = self._chosen[CONF_SPEAKERS]
+        fields = self._fields()
         if user_input is not None:
             self._chosen[CONF_LEADS_MS] = {
-                speaker: int(user_input[speaker]) for speaker in speakers
+                speaker: int(user_input[field]) for speaker, field in fields.items()
             }
             return await self.async_step_dials()
 
@@ -132,7 +169,7 @@ class StaticOptionsFlow(OptionsFlowWithReload):
         schema = vol.Schema(
             {
                 vol.Required(
-                    speaker, default=known.get(speaker, DEFAULT_LEAD_MS)
+                    field, default=known.get(speaker, DEFAULT_LEAD_MS)
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=0,
@@ -142,17 +179,23 @@ class StaticOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 )
-                for speaker in speakers
+                for speaker, field in fields.items()
             }
         )
-        return self.async_show_form(step_id="leads", data_schema=schema)
+        return self.async_show_form(
+            step_id="leads",
+            data_schema=schema,
+            description_placeholders={"default_ms": str(DEFAULT_LEAD_MS)},
+        )
 
     async def async_step_dials(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """For each speaker, the button that arms its dial. Left empty, its dial stays volume."""
-        speakers: list[str] = self._chosen[CONF_SPEAKERS]
+        fields = self._fields()
         if user_input is not None:
             dials = {
-                speaker: user_input[speaker] for speaker in speakers if user_input.get(speaker)
+                speaker: user_input[field]
+                for speaker, field in fields.items()
+                if user_input.get(field)
             }
             return self.async_create_entry(data={**self._chosen, CONF_DIALS: dials})
 
@@ -160,9 +203,9 @@ class StaticOptionsFlow(OptionsFlowWithReload):
         schema = vol.Schema(
             {
                 vol.Optional(
-                    speaker, description={"suggested_value": known.get(speaker)}
+                    field, description={"suggested_value": known.get(speaker)}
                 ): selector.EntitySelector(selector.EntitySelectorConfig(domain="event"))
-                for speaker in speakers
+                for speaker, field in fields.items()
             }
         )
         return self.async_show_form(step_id="dials", data_schema=schema)

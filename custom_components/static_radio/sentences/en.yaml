@@ -1,6 +1,6 @@
 # What a listener can say to Static Radio (unofficial), in English.
 #
-# Three rules shape every line here:
+# Four rules shape every line here:
 #
 # - Every sentence contains the word "Static". Homes already have phrases
 #   like "next station", "play the news" and "play <anything>"; anchoring on
@@ -26,8 +26,9 @@
 # a speech recognizer writes what it hears ("Sheila Bee" for SHEILA B), and
 # the short name in Static's own listen address for a station ("sheila", from
 # staticradio.app/listen/sheila), because the recognizer often drops the "B".
-# Every entry gives back the name exactly as Static writes it. A test compares
-# the list with the saved schedule, so a new station on the dial is noticed.
+# Every entry gives back the name exactly as Static writes it. A test checks
+# the list against the stations in a saved schedule, which does not change, so
+# a station Static adds later cannot be asked for until it is added here.
 language: en
 intents:
   StaticPlay:

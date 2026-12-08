@@ -6,7 +6,7 @@ This file answers three questions for anything that tunes (voice, a
 dashboard, a dial): which station is this name, which station is one step
 along the dial, and what is said aloud when the station changes.
 
-Two rules from the owner are kept here:
+Two rules are kept here:
 
 - A station is asked for by Static's own name for it and by nothing else. The
   names come from the schedule; this file invents none.
@@ -22,6 +22,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .schedule import Station
+
+NO_STATIONS = "Static has no stations on the dial right now."
 
 
 def find_station(stations: Sequence[Station], said: str) -> Station | None:
@@ -67,6 +69,6 @@ def stations_reply(stations: Sequence[Station]) -> str:
     """
     names = [station.display_name for station in stations]
     if not names:
-        return "Static has no stations on the dial right now."
+        return NO_STATIONS
     listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
     return f"Static's stations are {listed}."

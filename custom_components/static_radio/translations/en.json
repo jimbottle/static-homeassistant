@@ -6,8 +6,8 @@
         "description": "Plays the live stations of [Static Radio]({static_url}) on your media players. This is an unofficial integration, not affiliated with, endorsed by or supported by Static. It needs no account."
       }
     },
-    "abort": {
-      "single_instance_allowed": "Static Radio is already set up."
+    "create_entry": {
+      "default": "Open Configure on Static Radio (unofficial) to choose the speakers that can be tuned."
     }
   },
   "issues": {
@@ -34,7 +34,7 @@
       },
       "leads": {
         "title": "Lead for each speaker",
-        "description": "How far ahead of the live moment each speaker's stream starts, in milliseconds, to cover the time the speaker takes to make sound. 1000 is a good start; raise it if a speaker is behind other listeners, lower it if it is ahead."
+        "description": "How far ahead of the live moment each speaker's stream starts, in milliseconds, to cover the time the speaker takes to make sound. {default_ms} is a good start; raise it if a speaker is behind other listeners, lower it if it is ahead."
       },
       "dials": {
         "title": "Dial for each speaker",
