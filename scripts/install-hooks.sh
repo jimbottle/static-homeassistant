@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Installs the pre-commit and commit-msg hooks (Conventional Commit subject,
-# 72-character subject, no AI bylines, gitleaks, ruff).
+# Installs the pre-commit and commit-msg hooks in .pre-commit-config.yaml
+# (gitleaks, ruff, whitespace, and the checks on each commit's message).
 #
-# A plain clone: this is `pre-commit install`. A clone where another tool owns
-# core.hooksPath (the owner's issue tracker and review daemon do): pre-commit
-# refuses to install there, so this chains `pre-commit hook-impl` onto the end
-# of the hooks in that directory instead. Idempotent.
+# A plain clone: this is `pre-commit install`. A clone where another tool has
+# set core.hooksPath: pre-commit refuses to install there, so this chains
+# `pre-commit hook-impl` onto the end of the hooks in that directory instead.
+# Idempotent.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 command -v uv >/dev/null || { echo "uv is not on PATH (https://docs.astral.sh/uv/)" >&2; exit 1; }

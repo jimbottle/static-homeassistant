@@ -9,9 +9,9 @@
 #   STATIC_HA_SSH=<ssh host or alias>
 #   STATIC_HA_CONFIG=/config          # optional; this is the default
 #
-# It writes nothing else on that machine and restarts nothing. Home Assistant
-# loads new Python only on a restart of Core, which takes the assistant down
-# for the household: that is a separate step, and one to ask about first.
+# It writes nothing else on that machine and restarts nothing: Home Assistant
+# loads new Python only on a restart of Core, which takes voice control down
+# while it runs, so the restart is left to you.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -44,4 +44,4 @@ COPYFILE_DISABLE=1 tar -C custom_components --exclude '__pycache__' -czf - stati
     ls '$DEST' | wc -l"
 
 echo "deployed static_radio $VERSION ($REVISION) to $DEST"
-echo "Home Assistant loads it on the next Core restart. Ask before restarting."
+echo "Home Assistant loads it on the next Core restart."
