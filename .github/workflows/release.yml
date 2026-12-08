@@ -31,8 +31,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - name: Build the zip
         run: scripts/dist.sh
-      # --tag names the section: cliff.toml ignores rc tags, so without it an
-      # rc's notes would be headed [Unreleased].
+      # --latest is the newest tag's section, and --tag names the tag pushed.
       - name: Release notes from the changelog
         run: uvx --from 'git-cliff==2.14.2' git-cliff --latest --tag "$GITHUB_REF_NAME" --strip header > notes.md
       - name: Create the GitHub Release
