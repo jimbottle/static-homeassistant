@@ -88,11 +88,15 @@ PY
 echo "$MANIFEST: version $VERSION"
 
 # The changelog, closed with exactly one newline, which the end-of-file hook
-# asks for whatever git-cliff ends its output with.
+# asks for whatever git-cliff ends its output with. A release's entry runs
+# from the release before it, its candidates' changes included, so for a
+# release only release tags count. release.yml takes its notes the same way.
+only=()
+case "$VERSION" in *-*) ;; *) only=(--tag-pattern '^v[0-9]+\.[0-9]+\.[0-9]+$') ;; esac
 if [ -f CHANGELOG.md ]; then
-  git cliff --tag "$TAG" --unreleased --prepend CHANGELOG.md
+  git cliff --tag "$TAG" --unreleased ${only[@]+"${only[@]}"} --prepend CHANGELOG.md
 else
-  git cliff --tag "$TAG" > CHANGELOG.md
+  git cliff --tag "$TAG" ${only[@]+"${only[@]}"} > CHANGELOG.md
 fi
 printf '%s\n' "$(cat CHANGELOG.md)" > CHANGELOG.md
 echo "CHANGELOG.md: $TAG entry written"

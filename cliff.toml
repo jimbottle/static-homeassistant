@@ -49,9 +49,10 @@ protect_breaking_commits = true
 filter_commits = false
 tag_pattern = "v[0-9].*"
 skip_tags = ""
-# A release candidate is a tag like any other, with its own section. With rc
-# tags ignored, git-cliff 2.14.2 gave the release after one empty notes and
-# wrote the release before it into CHANGELOG.md twice.
+# A release candidate has its own section. With rc tags ignored here,
+# git-cliff 2.14.2 gave the release after one empty notes and wrote the
+# release before it into CHANGELOG.md twice. For a release, release.sh and
+# release.yml pass a tag pattern that matches release tags only.
 ignore_tags = ""
 topo_order = false
 sort_commits = "oldest"

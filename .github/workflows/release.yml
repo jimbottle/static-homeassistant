@@ -32,8 +32,14 @@ jobs:
       - name: Build the zip
         run: scripts/dist.sh
       # --latest is the newest tag's section, and --tag names the tag pushed.
+      # A release's notes run from the release before it, its candidates'
+      # changes included, so for a release only release tags count
+      # (scripts/release.sh writes CHANGELOG.md the same way).
       - name: Release notes from the changelog
-        run: uvx --from 'git-cliff==2.14.2' git-cliff --latest --tag "$GITHUB_REF_NAME" --strip header > notes.md
+        run: |
+          only=()
+          case "$GITHUB_REF_NAME" in *-*) ;; *) only=(--tag-pattern '^v[0-9]+\.[0-9]+\.[0-9]+$') ;; esac
+          uvx --from 'git-cliff==2.14.2' git-cliff --latest --tag "$GITHUB_REF_NAME" "${only[@]}" --strip header > notes.md
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
