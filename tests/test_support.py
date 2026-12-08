@@ -7,10 +7,14 @@ text is written here, in the shape of a real podcast feed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
+
+import jsonschema
 
 from custom_components.static_radio.api import Response
 from custom_components.static_radio.schedule import Episode, parse_schedule
@@ -136,6 +140,18 @@ def test_one_episode_with_the_field_is_enough() -> None:
     assert has_support_urls(raw) is True
     assert has_support_urls({"categories": {}}) is False
     assert has_support_urls({}) is False
+
+
+def test_odd_stations_and_episodes_are_passed_over() -> None:
+    odd: dict[str, Any] = {
+        "a": None,
+        "b": {"episodes": "supportUrl"},
+        "c": {"episodes": [None, "supportUrl", {"title": "x"}]},
+    }
+    assert has_support_urls({"categories": odd}) is False
+    odd["d"] = {"episodes": [{"supportUrl": "https://e.com/s"}]}
+    assert has_support_urls({"categories": odd}) is True
+    assert has_support_urls({"categories": ["supportUrl"]}) is False
 
 
 # -- choosing the link for an episode -----------------------------------------
@@ -282,6 +298,33 @@ def test_a_failed_feed_is_not_asked_again_that_day() -> None:
     assert len(host.requests) == 3
 
 
+def test_a_lookup_called_off_while_the_feed_answers_still_counts_as_todays_ask() -> None:
+    clock = Clock()
+
+    async def run() -> tuple[list[str], str | None]:
+        asked: list[str] = []
+        answering = asyncio.Event()
+
+        async def fetch(url: str, headers: Mapping[str, str]) -> Response:
+            asked.append(url)
+            answering.set()
+            await asyncio.sleep(3600)
+            return _feed()
+
+        links = SupportLinks(fetch, "0.1.0", clock)
+        lookup = asyncio.create_task(links.for_episode(_episode(), False))
+        await answering.wait()
+        lookup.cancel()  # the station moved on, or the entry reloaded
+        with contextlib.suppress(asyncio.CancelledError):
+            await lookup
+        again = await asyncio.wait_for(links.for_episode(_episode(episode_id="e2"), False), 1)
+        return asked, again
+
+    asked, again = asyncio.run(run())
+    assert asked == [FEED_URL]  # asked once that day, not twice
+    assert again is None
+
+
 def test_feeds_that_left_the_schedule_are_forgotten() -> None:
     clock = Clock()
     host = FakeHost(_feed(), _feed())
@@ -316,8 +359,6 @@ def test_every_show_in_the_saved_schedule_would_ask_its_own_feed_once() -> None:
 
 def test_the_first_schedule_with_links_is_believed_as_it_stands() -> None:
     """2026-11-12 was the first day's file to carry supportUrl; it is saved as a fixture."""
-    import jsonschema  # noqa: PLC0415 - only this test needs it
-
     fixtures = Path(__file__).parent / "fixtures"
     raw = json.loads((fixtures / "schedule-wear.2026-11-12.json").read_text(encoding="utf-8"))
     schema = json.loads((fixtures / "schedule-wear.v8.schema.json").read_text(encoding="utf-8"))

@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .api import HTTP_OK, Fetch, request_headers
+from .api import HTTP_OK, Fetch, reason, request_headers
 from .schedule import Episode
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,11 +48,14 @@ def has_support_urls(raw_schedule: dict[str, Any]) -> bool:
     One episode with the field is enough: then a show without it has no
     support page, and its feed is not to be asked.
     """
-    categories = raw_schedule.get("categories") or {}
+    categories = raw_schedule.get("categories")
+    if not isinstance(categories, dict):
+        return False
     return any(
-        "supportUrl" in episode
+        isinstance(episode, dict) and "supportUrl" in episode
         for station in categories.values()
-        for episode in station.get("episodes") or []
+        if isinstance(station, dict) and isinstance(station.get("episodes"), list)
+        for episode in station["episodes"]
     )
 
 
@@ -98,11 +101,11 @@ class SupportLinks:
             return None
         return await self._from_feed(episode.feed_url)
 
-    def _known(self, feed_url: str, now: float) -> tuple[str | None] | None:
-        """Today's answer for a feed, wrapped so that "no link" is not "not asked"."""
+    def _known(self, feed_url: str, now: float) -> tuple[str | None, float] | None:
+        """Today's (link, asked at) for a feed, or None when it has not been asked today."""
         known = self._feeds.get(feed_url)
         if known is not None and now - known[1] < FEED_MIN_INTERVAL_S:
-            return (known[0],)
+            return known
         return None
 
     async def _from_feed(self, feed_url: str) -> str | None:
@@ -123,22 +126,27 @@ class SupportLinks:
                     link = funding_url(start.decode("utf-8", "replace"))
                 else:
                     _LOGGER.debug("support: feed answered HTTP %d", response.status)
+            except asyncio.CancelledError:
+                # A lookup called off (the station moved on, or the entry
+                # reloaded) still counts as today's ask, whether or not the
+                # request had gone out: the cautious reading of once a day.
+                self._remember(feed_url, None)
+                raise
             except Exception as err:
-                _LOGGER.debug("support: feed fetch failed: %s", err)
+                _LOGGER.debug("support: feed fetch failed: %s", reason(err))
 
             # A failure is remembered for the day too: no link for now, and
             # the show's host is not asked again on the next episode change.
-            # Feeds that have left the schedule are dropped as they age out.
-            now = self._clock()
-            self._feeds = {
-                url: entry
-                for url, entry in self._feeds.items()
-                if now - entry[1] < FEED_MIN_INTERVAL_S
-            }
-            self._feeds[feed_url] = (link, now)
-            self._asking = {
-                url: lock
-                for url, lock in self._asking.items()
-                if url in self._feeds or lock.locked()
-            }
+            self._remember(feed_url, link)
             return link
+
+    def _remember(self, feed_url: str, link: str | None) -> None:
+        """Keep today's answer for a feed. Feeds that have left the schedule age out."""
+        now = self._clock()
+        self._feeds = {
+            url: entry for url, entry in self._feeds.items() if now - entry[1] < FEED_MIN_INTERVAL_S
+        }
+        self._feeds[feed_url] = (link, now)
+        self._asking = {
+            url: lock for url, lock in self._asking.items() if url in self._feeds or lock.locked()
+        }

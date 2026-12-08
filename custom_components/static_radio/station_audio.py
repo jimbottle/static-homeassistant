@@ -8,8 +8,10 @@ and the stream as a whole neither gains nor loses a sample against the clock.
 
 Three things here are Static's rules and not choices:
 
-- The audio is never stored. Bytes go from the show's host through ffmpeg's
-  pipes to the speaker, and what the speaker has not asked for is not fetched.
+- The audio is never stored. Bytes go from the show's host to ffmpeg, through
+  a pipe or through episode.py's relay on this machine, and from ffmpeg to the
+  speaker; nothing is written to disk, and nothing is fetched more than
+  MAX_AHEAD_MS before it is heard.
 - Keep to the clock, not the file. The next episode starts on its scheduled
   millisecond whether or not this one's file has finished.
 - An episode that fails is tried again twice, three seconds apart, at
@@ -25,11 +27,14 @@ clock and no further. A player keeps some seconds in hand to play smoothly,
 which Static's guide allows ("Buffering ahead to play smoothly is fine;
 storing files to play later isn't"). A reader that would take a whole episode
 in a few seconds is not buffering, and every second it takes is downloaded
-from the show's host, so it is held to about the pace of listening.
+from the show's host, so it is held to about the pace of listening. The pace
+is kept on a monotonic clock, so a step in the wall clock (one set at boot,
+say) neither holds a stream back nor lets it run further ahead.
 
-Silence that stands in for an episode still on its way is held to the clock, and whatever part of
-the episode that silence covered is dropped when it arrives, so a slow host
-costs a listener some of the episode and never their place in it.
+Silence that stands in for an episode still on its way is held to the clock,
+and whatever part of the episode that silence covered is dropped when it
+arrives, so a slow host costs a listener some of the episode and never their
+place in it.
 
 Every piece here that holds a process or a download is closed by name when
 the stream ends (contextlib.aclosing), never left for the garbage collector:
@@ -46,6 +51,7 @@ import contextlib
 import itertools
 import logging
 import re
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Protocol
@@ -73,8 +79,8 @@ BYTES_PER_MS = SAMPLE_RATE * FRAME_BYTES // 1000
 MAX_RETRIES = 2  # tries after the first, per episode: the reference's MAX_RETRIES
 RETRY_MS = 3000  # the wait before each: the reference's RETRY_S
 # A try that played this much before the host stopped starts the count over.
-# Hosts cut long downloads: podbean ended one 3-hour episode every 7 minutes,
-# and three cuts used to leave the other two hours silent.
+# Some hosts cut a long download every few minutes: without this, three cuts
+# would leave the rest of a long episode silent.
 PROGRESS_MS = 60_000
 MIN_AUDIO_MS = 1000  # with less than this left of an episode, wait for the next one quietly
 STEP_MS = 100  # the size silence is sent in, and how often a slow episode is checked on
@@ -97,6 +103,10 @@ class EpisodeFailedError(Exception):
     """The show's host did not give the episode, or stopped partway."""
 
 
+class EpisodeUnplayableError(EpisodeFailedError):
+    """The episode cannot be played as its host serves it. Asking again would not help."""
+
+
 @dataclass(frozen=True, slots=True)
 class Source:
     """Where ffmpeg gets an episode from: one of two ways.
@@ -112,12 +122,16 @@ class Source:
     never the one following a stranger's redirects.
 
     release: called once ffmpeg is done with url, so the address stops working.
+
+    cut: whether the host stopped partway through a file ffmpeg read from url.
+    ffmpeg itself ends a download cut short as if the file had ended.
     """
 
     chunks: AsyncIterator[bytes] | None = None
     url: str | None = None
     seek_ms: int = 0
     release: Callable[[], None] | None = None
+    cut: Callable[[], bool] | None = None
 
 
 # An episode from start_ms in. Raises EpisodeFailedError when the host refuses,
@@ -126,7 +140,11 @@ OpenEpisode = Callable[[Episode, int], Awaitable[Source]]
 
 
 class Clock(Protocol):
-    def __call__(self) -> int: ...  # epoch milliseconds
+    def __call__(self) -> int: ...  # milliseconds
+
+
+def monotonic_ms() -> int:
+    return time.monotonic_ns() // 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,11 +153,12 @@ class Listen:
 
     station_id: str
     lead_ms: int  # how long after connecting this speaker makes its first sound
-    now_ms: Clock
+    now_ms: Clock  # epoch milliseconds: where on Static's timeline the listen starts
     schedule: Callable[[], Schedule | None]  # the current one, each time it is asked
     open_episode: OpenEpisode
     ffmpeg: str  # the ffmpeg binary
     opening: bytes = b""  # the station's name, spoken, as samples; empty for silence
+    pace_ms: Clock = monotonic_ms  # what the stream is held to the pace of listening by
 
 
 async def end_process(process: asyncio.subprocess.Process) -> None:
@@ -183,9 +202,10 @@ def _quiet(count: int) -> Iterator[bytes]:
 class _Sent:
     """How much of the stream has gone out, against how long it has been going."""
 
-    def __init__(self, now_ms: Clock) -> None:
-        self._now_ms = now_ms
-        self.connected_ms = now_ms()
+    def __init__(self, listen: Listen) -> None:
+        self.connected_ms = listen.now_ms()  # on Static's timeline
+        self._pace_ms = listen.pace_ms
+        self._started_ms = listen.pace_ms()
         self.bytes = 0
 
     @property
@@ -193,8 +213,8 @@ class _Sent:
         return self.bytes // BYTES_PER_MS
 
     def ahead_ms(self) -> int:
-        """How far the stream sent so far runs past the clock."""
-        return self.ms - (self._now_ms() - self.connected_ms)
+        """How far the stream sent so far runs past the time it has been going."""
+        return self.ms - (self._pace_ms() - self._started_ms)
 
 
 # The kinds of file an episode can be, by ffmpeg's names for them. Anything
@@ -213,9 +233,9 @@ def _decode_command(ffmpeg: str, gain_db: float, source: Source) -> list[str]:
         command += ["-i", "pipe:0"]
     else:
         if source.url.startswith(("http://", "https://")):
-            # Web addresses only, and no waiting for ever. ffmpeg has no switch
-            # to stop it following redirects, so the address it is given must
-            # never answer with one: episode.py's relay turns each into an error.
+            # Web addresses only, and no waiting for ever. ffmpeg follows a
+            # redirect itself, unchecked, so the address it is given must never
+            # answer with one: episode.py's relay turns each into an error.
             command += [
                 "-protocol_whitelist", "http,https,tcp,tls",
                 "-rw_timeout", str(URL_TIMEOUT_S * 1_000_000),
@@ -240,7 +260,10 @@ class _Decoder:
         self._feeder: asyncio.Task[None] | None = None
         self._fetches_itself = False
         self._release: Callable[[], None] | None = None
+        self._cut: Callable[[], bool] | None = None
         self._chunks: AsyncIterator[bytes] | None = None
+        self._fed = 0  # bytes of the file passed to ffmpeg through its pipe
+        self._decoded = 0  # bytes of samples ffmpeg has given back
         self.failed = False  # the host let us down, as opposed to the file ending
 
     def _warn(self, err: object) -> None:
@@ -251,6 +274,8 @@ class _Decoder:
         source = await self._listen.open_episode(self._episode, self._start_ms)
         self._fetches_itself = source.url is not None
         self._release = source.release
+        self._cut = source.cut
+        self._chunks = source.chunks
         self._process = await asyncio.create_subprocess_exec(
             *_decode_command(self._listen.ffmpeg, self._episode.gain_db, source),
             stdin=asyncio.subprocess.DEVNULL if self._fetches_itself else asyncio.subprocess.PIPE,
@@ -258,7 +283,6 @@ class _Decoder:
             stderr=asyncio.subprocess.DEVNULL,
         )
         if source.chunks is not None:
-            self._chunks = source.chunks
             self._feeder = asyncio.create_task(self._feed(source.chunks))
 
     async def _feed(self, chunks: AsyncIterator[bytes]) -> None:
@@ -268,6 +292,7 @@ class _Decoder:
         try:
             async for data in chunks:
                 stdin.write(data)
+                self._fed += len(data)
                 await stdin.drain()
         except EpisodeFailedError as err:
             self.failed = True
@@ -283,16 +308,28 @@ class _Decoder:
         if self._process is None:
             try:
                 await self._open()
-            except EpisodeFailedError as err:
-                self.failed = True
+            except (EpisodeFailedError, OSError) as err:
+                # OSError: ffmpeg could not be started (out of processes or
+                # files, say). That costs this episode, not the whole listen.
+                self.failed = not isinstance(err, EpisodeUnplayableError)
                 self._warn(err)
                 return b""
         assert self._process is not None and self._process.stdout is not None  # noqa: S101
         data = await self._process.stdout.read(_READ_BYTES)
-        if not data and self._fetches_itself and await self._process.wait():
-            # ffmpeg did the fetching, so its way out is the only word on how it went.
-            self.failed = True
-            self._warn("ffmpeg could not fetch or read it")
+        self._decoded += len(data)
+        if data:
+            return data
+        code = await self._process.wait()
+        if self._fetches_itself:
+            if code or (self._cut is not None and self._cut()):
+                # ffmpeg did the fetching: its exit, and the relay's word on
+                # whether the host stopped partway, say how it went.
+                self.failed = True
+                self._warn(f"ffmpeg could not fetch or read it (exit {code})")
+        elif not self.failed and (code or (self._fed and not self._decoded)):
+            # The host gave the bytes and ffmpeg made nothing of them. Asking
+            # again would bring the same bytes, so this is not tried again.
+            self._warn(f"ffmpeg could not read it (exit {code}, {self._fed} bytes given)")
         return data
 
     async def close(self) -> None:
@@ -408,7 +445,7 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
     Samples are 16-bit little-endian, SAMPLE_RATE, CHANNELS. The caller counts
     nothing: every chunk yielded here has been counted already.
     """
-    sent = _Sent(listen.now_ms)
+    sent = _Sent(listen)
 
     async def counted(chunks: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
         async with contextlib.aclosing(chunks):
@@ -431,8 +468,9 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
         schedule = listen.schedule()
         station = schedule.station(listen.station_id) if schedule is not None else None
         segment = None
-        # Another day's timeline is never played: stay quiet until today's arrives.
-        if schedule is not None and station is not None and schedule.is_current_day(at_ms):
+        # No day check here: a file for another day is refused when it is
+        # fetched, and the one in hand repeats until the next arrives.
+        if schedule is not None and station is not None:
             segment = segment_at(schedule, station, at_ms)
         if segment is None:
             while sent.ahead_ms() >= FILL_BELOW_MS:

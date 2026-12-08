@@ -4,8 +4,10 @@ Four jobs:
 
 - Ask api.py for the schedule every 15 minutes, and only while something is
   listening for it. A failed request keeps the copy in hand.
-- Refuse another broadcast day's timeline. A schedule whose epoch is more than
-  30 hours from now is never played, the same guard as Schedule.pm.
+- Refuse another broadcast day's timeline when it is fetched. A new file whose
+  epoch is 30 hours or more from now is not taken, and the copy in hand plays
+  on until a usable one arrives, as in Schedule.pm's get(). Static's guide
+  says each loop "repeats until the next file arrives".
 - Wake whatever shows now-playing at the moment a station moves to its next
   episode, so nothing has to poll the clock.
 - Tell the listener, with a repair notice, when Static's schedule is in a
@@ -65,6 +67,16 @@ def now_ms() -> int:
     return int(dt_util.utcnow().timestamp() * 1000)
 
 
+def check_schedule(raw: dict[str, Any]) -> None:
+    """Raise unless a newly fetched file can be taken: it parses and is for a day near now.
+
+    "Now" is the wall clock. A machine that starts with its clock far off
+    refuses a good file until the next fetch after the clock is set.
+    """
+    if not parse_schedule(raw).is_current_day(now_ms()):
+        raise ScheduleError("the schedule is for another broadcast day")
+
+
 class StaticCoordinator(DataUpdateCoordinator[Schedule]):
     """The current schedule, and what is live on each station."""
 
@@ -84,11 +96,16 @@ class StaticCoordinator(DataUpdateCoordinator[Schedule]):
         # not, support.py reads each show's link from its feed instead.
         self.schedule_has_links = False
         self._cancel_boundary: CALLBACK_TYPE | None = None
+        self._noted_version: int | None = None
 
     async def _async_update_data(self) -> Schedule:
         raw = await self._client.get()
+        # From the last file Static sent, even one that could not be used:
+        # a format change is most worth telling when it leaves the file unreadable.
+        if (seen := self.seen_schema_version) is not None:
+            self._note_schema_version(seen)
         if raw is None:
-            raise UpdateFailed("Static's schedule could not be fetched")
+            raise UpdateFailed("Static's schedule could not be fetched or used")
         if raw is self._parsed_from:
             return self.data  # a 304, or inside the floor: nothing new to read
         try:
@@ -96,21 +113,30 @@ class StaticCoordinator(DataUpdateCoordinator[Schedule]):
         except ScheduleError as err:
             raise UpdateFailed(f"Static's schedule could not be used: {err}") from err
         self._parsed_from = raw
-        self._note_schema_version(schedule)
         self.schedule_has_links = has_support_urls(raw)
         return schedule
 
     @callback
-    def _note_schema_version(self, schedule: Schedule) -> None:
+    def _note_schema_version(self, version: int) -> None:
         """Raise a repair notice for an unfamiliar format, and clear it for a familiar one.
 
-        The schedule is still used: Static adds fields without warning and
-        unknown ones are ignored. The notice says this integration may need
-        an update, which a log line alone would not get across.
+        A file in a newer format is still used when it can be read: Static
+        adds fields without warning and unknown ones are ignored. The notice
+        says this integration may need an update, which a log line alone
+        would not get across.
         """
-        if schedule.schema_version == SCHEMA_VERSION:
+        if version == self._noted_version:
+            return
+        self._noted_version = version
+        if version == SCHEMA_VERSION:
             ir.async_delete_issue(self.hass, DOMAIN, SCHEMA_ISSUE)
             return
+        _LOGGER.warning(
+            "Static's schedule is in format %s, not %d; check %s",
+            version or "unknown",
+            SCHEMA_VERSION,
+            DEVELOPER_GUIDE_URL,
+        )
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -119,28 +145,31 @@ class StaticCoordinator(DataUpdateCoordinator[Schedule]):
             severity=ir.IssueSeverity.WARNING,
             translation_key=SCHEMA_ISSUE,
             translation_placeholders={
-                "found": str(schedule.schema_version or "unknown"),
+                "found": str(version or "unknown"),
                 "expected": str(SCHEMA_VERSION),
             },
             learn_more_url=DEVELOPER_GUIDE_URL,
         )
 
-    def live(self, station_id: str, at_ms: int | None = None) -> Live | None:
-        """What is on a station, or None when it must not be played.
+    @property
+    def seen_schema_version(self) -> int | None:
+        """The schema_version of the last file Static sent, whether or not it was used."""
+        return self._client.seen_version
 
-        None for a station that is not on the dial, and for every station
-        while the schedule in hand belongs to another broadcast day.
+    def live(self, station_id: str, at_ms: int | None = None) -> Live | None:
+        """What is on a station, or None for a station that is not on the dial.
+
+        The schedule in hand is read however old it is: a loop repeats until
+        the next file arrives, and a file for another day is refused when it
+        is fetched, never here.
         """
         schedule: Schedule | None = self.data
         if schedule is None:
             return None
-        at = now_ms() if at_ms is None else at_ms
-        if not schedule.is_current_day(at):
-            return None
         station = schedule.station(station_id)
         if station is None:
             return None
-        return live_at(schedule, station, at)
+        return live_at(schedule, station, now_ms() if at_ms is None else at_ms)
 
     # -- waking listeners at episode boundaries ------------------------------
 
@@ -172,9 +201,9 @@ class StaticCoordinator(DataUpdateCoordinator[Schedule]):
         await super().async_shutdown()
 
     def _next_boundary_ms(self, at_ms: int) -> int | None:
-        """When the next station moves on, or None with nothing playable."""
+        """When the next station moves on, or None with no schedule in hand."""
         schedule: Schedule | None = self.data
-        if schedule is None or not schedule.is_current_day(at_ms):
+        if schedule is None:
             return None
         nexts = [
             found.next_at_ms

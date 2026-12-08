@@ -17,6 +17,7 @@ All times are integer milliseconds.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -28,9 +29,17 @@ SCHEMA_VERSION = 8  # the schedule format this was written against
 GAP_MS = 1500  # silence after every episode
 BULLETIN_CAP_MS = 30_000  # bulletins never play past 30 s, even if the file runs longer
 
-# A schedule whose epoch is further than this from now belongs to another
-# broadcast day and must not be played (Schedule.pm rejects it the same way).
+# A newly fetched schedule whose epoch is further than this from now belongs
+# to another broadcast day and is not taken; the one in hand plays on until a
+# usable one arrives. Schedule.pm's get() applies the same test, and only to a
+# file it has just fetched.
 WRONG_DAY_MS = 30 * 3600 * 1000
+
+# gainDb is applied as an ffmpeg volume change. Static's own values run from
+# about -10 dB to +12 dB; a value outside these bounds is held to them, so a
+# stray number can neither deafen a listener nor silence a show.
+GAIN_MIN_DB = -24.0
+GAIN_MAX_DB = 12.0
 
 _UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -126,7 +135,7 @@ class Schedule:
         return None
 
     def is_current_day(self, now_ms: int) -> bool:
-        """False for another broadcast day's timeline, which must not be played."""
+        """False for another broadcast day's timeline, which a fetch does not take."""
         return abs(now_ms - self.epoch_ms) < WRONG_DAY_MS
 
 
@@ -169,19 +178,32 @@ def parse_epoch_ms(value: str) -> int:
     return (parsed - _UNIX_EPOCH) // timedelta(milliseconds=1)
 
 
+def _number(value: Any, default: float = 0.0) -> float:
+    """A field read as a number, or the default for one that is not a finite number.
+
+    One odd field costs only its own piece of the file, as it does in
+    Schedule.pm, never the whole day's schedule.
+    """
+    try:
+        number = float(value)
+    except TypeError, ValueError:
+        return default
+    return number if math.isfinite(number) else default
+
+
 def _episode(raw: dict[str, Any]) -> Episode:
     support = raw.get("supportUrl")
     placement = raw.get("placementId")
     return Episode(
         episode_id=str(raw.get("episodeId", "")),
         audio_url=str(raw.get("audioUrl", "")),
-        duration_ms=int(raw.get("durationInSeconds") or 0) * 1000,
+        duration_ms=int(_number(raw.get("durationInSeconds"))) * 1000,
         title=str(raw.get("title", "")),
         feed_title=str(raw.get("feedTitle", "")),
         episode_url=str(raw.get("episodeUrl", "")),
         feed_url=str(raw.get("feedUrl", "")),
         image_url=str(raw.get("imageUrl", "")),
-        gain_db=float(raw.get("gainDb") or 0.0),
+        gain_db=min(max(_number(raw.get("gainDb")), GAIN_MIN_DB), GAIN_MAX_DB),
         is_bulletin=bool(raw.get("isBulletin", False)),
         support_url=str(support) if support else None,
         placement_id=str(placement) if placement else None,
@@ -203,40 +225,45 @@ def parse_schedule(raw: dict[str, Any]) -> Schedule:
     Stations are read from the file, never hard-coded, and ordered as the
     Static app orders them (APP_ORDER), then by sort_index. Fields this code
     does not know are ignored, because new ones can appear without a version
-    change. Raises ScheduleError when there is
+    change. A station or an episode that is not an object is skipped, and a
+    number field that holds no finite number is read as its default, so one
+    odd field never costs the whole file. Raises ScheduleError when there is
     nothing playable in the file.
+
+    A schema_version other than SCHEMA_VERSION is logged at debug only: the
+    coordinator raises a repair notice for it, which says more than a log line.
     """
     version = raw.get("schema_version")
     if version != SCHEMA_VERSION:
-        _LOGGER.warning(
-            "schedule schema_version is %r, not %d; check https://staticradio.app/developers",
-            version,
-            SCHEMA_VERSION,
-        )
+        _LOGGER.debug("schedule schema_version is %r, not %d", version, SCHEMA_VERSION)
 
     epoch_ms = parse_epoch_ms(raw.get("daily_epoch_utc", ""))
 
     stations: list[Station] = []
-    categories = raw.get("categories") or {}
+    categories = raw.get("categories")
+    if not isinstance(categories, dict):
+        categories = {}
     for station_id, cat in categories.items():
-        if not cat.get("is_active", True):
+        if not isinstance(cat, dict) or not cat.get("is_active", True):
             continue
+        listed = cat.get("episodes")
+        if not isinstance(listed, list):
+            listed = []
         # An episode with no duration holds no time on the air: leave it out
         # before any arithmetic, so the gap count matches every other player's.
         episodes = tuple(
-            e for e in (_episode(r) for r in cat.get("episodes") or []) if e.duration_ms > 0
+            e for e in (_episode(r) for r in listed if isinstance(r, dict)) if e.duration_ms > 0
         )
-        loop_ms = int(cat.get("loop_duration_seconds") or 0) * 1000
+        loop_ms = int(_number(cat.get("loop_duration_seconds"))) * 1000
         if not episodes or loop_ms <= 0:
             continue
         display_name = str(cat.get("display_name") or cat.get("u_tag") or station_id)
-        sort_index = cat.get("sort_index")
         stations.append(
             Station(
                 station_id=str(station_id),
                 display_name=display_name,
                 u_tag=str(cat.get("u_tag") or display_name.upper()),
-                sort_index=_UNSORTED if sort_index is None else int(sort_index),
+                sort_index=int(_number(cat.get("sort_index"), _UNSORTED)),
                 loop_ms=loop_ms,
                 episodes=episodes,
             )

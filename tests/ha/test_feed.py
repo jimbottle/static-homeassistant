@@ -7,8 +7,10 @@ answered by the harness's mock, so nothing here reaches a network.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -24,8 +26,11 @@ from custom_components.static_radio.feed import (
 from custom_components.static_radio.support import CHANNEL_MAX_BYTES, funding_url
 
 PUBLIC = "93.184.216.34"
+V6 = "2606:2800:220:1:248:1893:25c8:1946"
 NAMES = {
     "feeds.example": [PUBLIC],
+    "dual.example": [V6, PUBLIC],
+    "xn--bcher-kva.example": [PUBLIC],
     "inside.example": ["192.168.1.10"],
     "both.example": [PUBLIC, "10.0.0.5"],
 }
@@ -63,7 +68,12 @@ def _names() -> Iterator[None]:
         ("fe80::1", False),
         ("fd00::1", False),
         ("::ffff:192.168.1.1", False),  # a private address in IPv6 clothing
-        ("64:ff9b::c0a8:101", False),
+        ("64:ff9b::c0a8:101", False),  # NAT64 to 192.168.1.1
+        ("64:ff9b::5db8:d822", True),  # NAT64 to 93.184.216.34, an IPv6-only network's way out
+        ("::7f00:1", False),  # IPv4-compatible: 127.0.0.1
+        ("::ffff:0:c0a8:101", False),  # IPv4-translated: 192.168.1.1
+        ("::ffff:0:5db8:d822", True),  # IPv4-translated: 93.184.216.34
+        ("fec0::1", False),  # site-local
         ("2002:c0a8:101::1", False),
         ("224.0.0.1", False),
         ("not an address", False),
@@ -194,3 +204,37 @@ async def test_reading_stops_at_the_size_limit_when_no_episode_comes(
     response = await fetch("https://feeds.example/junk", HEADERS)
 
     assert len(response.body) == CHANNEL_MAX_BYTES
+
+
+async def test_an_address_that_cannot_be_reached_gives_way_to_the_next(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A public IPv6 address with no IPv6 route out: the host's IPv4 address still works."""
+    unreachable = aiohttp.ClientConnectorError(
+        SimpleNamespace(host=V6, port=443, ssl=True),  # type: ignore[arg-type]
+        OSError(101, "Network is unreachable"),
+    )
+    aioclient_mock.get(f"https://[{V6}]/show.rss", exc=unreachable)
+    aioclient_mock.get(f"https://{PUBLIC}/show.rss", text=FEED)
+    fetch = feed_fetch(hass, async_get_clientsession(hass))
+
+    response = await fetch("https://dual.example/show.rss", HEADERS)
+
+    assert response.status == 200
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [
+        f"https://[{V6}]/show.rss",
+        f"https://{PUBLIC}/show.rss",
+    ]
+    assert aioclient_mock.mock_calls[1][3]["Host"] == "dual.example"
+
+
+async def test_a_name_in_another_script_is_sent_as_a_header_can_carry_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.get(f"https://{PUBLIC}/show.rss", text=FEED)
+    fetch = feed_fetch(hass, async_get_clientsession(hass))
+
+    response = await fetch("https://bücher.example/show.rss", HEADERS)
+
+    assert response.status == 200
+    assert aioclient_mock.mock_calls[0][3]["Host"] == "xn--bcher-kva.example"

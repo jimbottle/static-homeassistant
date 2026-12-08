@@ -3,9 +3,9 @@
 Tuning in means starting an episode partway through, at a byte offset. The
 answer has to come from the file itself: the real size of its ID3 tag, then
 the Xing table of contents for a variable-bitrate file, or the measured byte
-rate for a constant-bitrate one. Dividing by an average bitrate instead put
-one variable-bitrate episode 53 s late in Static's own testing, and a large
-tag (cover art) shifts everything after it.
+rate for a constant-bitrate one. Dividing by an average bitrate instead puts
+a variable-bitrate episode up to a minute off the live moment (MP3Seek.pm),
+and a large tag (cover art) shifts everything after it.
 
 A port of MP3Seek.pm from Static's reference player, static-squeezebox
 (https://github.com/madewith-bestpractice/static-squeezebox), checked against
@@ -70,7 +70,7 @@ class RangeRequest:
 
 def id3_size(head: bytes) -> int:
     """The size of the ID3v2 tag at the start of the file, or 0 without one."""
-    if len(head) < 10 or head[:3] != b"ID3":  # noqa: PLR2004
+    if len(head) < 10 or head[:3] != b"ID3":
         return 0
     size = head[6:10]
     if (size[0] | size[1] | size[2] | size[3]) & 0x80:
@@ -79,7 +79,7 @@ def id3_size(head: bytes) -> int:
     return 10 + (size[0] << 21 | size[1] << 14 | size[2] << 7 | size[3]) + footer
 
 
-def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None:  # noqa: PLR0915
+def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None:
     """Read the first frame, and its Xing or Info header, from data.
 
     data starts at file offset at (the end of the ID3 tag). Returns None when
@@ -90,7 +90,7 @@ def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None
     while i + 4 < length and i < _SCAN_BYTES:
         b0, b1, b2, b3 = data[i], data[i + 1], data[i + 2], data[i + 3]
         i += 1
-        if b0 != 0xFF or (b1 & 0xE0) != 0xE0:  # noqa: PLR2004
+        if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
             continue
         version = (b1 >> 3) & 3
         layer = (b1 >> 1) & 3
@@ -99,7 +99,7 @@ def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None
             version == _VERSION_RESERVED
             or layer != _LAYER_III
             or bitrate_index in (0, 15)
-            or rate_index == 3  # noqa: PLR2004
+            or rate_index == 3
         ):
             continue
         start = i - 1
@@ -116,7 +116,7 @@ def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None
         seen: set[int] = set()
         while p + 4 <= length:
             c0, c1, c2 = data[p], data[p + 1], data[p + 2]
-            if c0 != 0xFF or (c1 & 0xE0) != 0xE0 or ((c1 >> 3) & 3) != version:  # noqa: PLR2004
+            if c0 != 0xFF or (c1 & 0xE0) != 0xE0 or ((c1 >> 3) & 3) != version:
                 break
             frame_bitrate = c2 >> 4
             if frame_bitrate in (0, 15) or ((c2 >> 2) & 3) != rate_index:
@@ -130,7 +130,7 @@ def first_frame(data: bytes, at: int, total_bytes: int | None) -> Mp3Info | None
             walked += 1
             walked_bytes += frame_len
             p += frame_len
-        vbr = len(seen) > 2  # noqa: PLR2004  (the Xing or Info frame itself may differ)
+        vbr = len(seen) > 2  # two are allowed: the Xing or Info frame itself may differ
         byte_rate = None
         if walked >= _MIN_WALKED_FRAMES and not vbr:
             byte_rate = walked_bytes / (walked * samples_per_frame / sample_rate)
@@ -200,11 +200,11 @@ def byte_for(info: Mp3Info, seconds: float, duration_s: float | None = None) -> 
         if info.toc:
             # VBR: interpolate the 100-point Xing table.
             pct = seconds * 100 / file_s
-            if pct >= 100:  # noqa: PLR2004
+            if pct >= 100:
                 return info.audio_start + audio
             a = int(pct)
             fa = info.toc[a]
-            fb = info.toc[a + 1] if a < 99 else 256  # noqa: PLR2004
+            fb = info.toc[a + 1] if a < 99 else 256
             return info.audio_start + int((fa + (fb - fa) * (pct - a)) / 256 * audio)
         # A Xing or Info header without a table: its frame count gives the
         # true average.

@@ -239,7 +239,7 @@ async def test_before_setup_the_intents_say_static_is_not_set_up(
     assert _said(await _ask(hass, INTENT_STATIONS, None)) == "Static Radio is not set up."
 
 
-async def test_a_missing_or_unknown_station_and_another_days_schedule(
+async def test_a_missing_or_unknown_station_and_a_schedule_past_its_day(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
@@ -258,10 +258,9 @@ async def test_a_missing_or_unknown_station_and_another_days_schedule(
             "Sleep and Unite."
         )
 
+    # Static's next file has not come: the copy in hand is still read.
     freezer.move_to(START + timedelta(hours=48))  # more than 30 h past its epoch
-    assert _said(await _ask(hass, INTENT_WHATS_ON, "News")) == (
-        "Static's schedule is not available right now."
-    )
+    assert _said(await _ask(hass, INTENT_WHATS_ON, "News")).startswith("Static News is playing ")
 
 
 @pytest.mark.parametrize(
