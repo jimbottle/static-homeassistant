@@ -11,8 +11,9 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import aiohttp
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
@@ -128,7 +129,8 @@ async def test_a_failed_setup_retries_after_a_minute_not_inside_it(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     # Home Assistant started before the network was up: the request never left.
-    aioclient_mock.get(SCHEDULE_URL, exc=OSError("Network is unreachable"))
+    no_route = aiohttp.ClientConnectorError(Mock(), OSError(101, "Network is unreachable"))
+    aioclient_mock.get(SCHEDULE_URL, exc=no_route)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert _state(entry) is ConfigEntryState.SETUP_RETRY
@@ -146,6 +148,29 @@ async def test_a_failed_setup_retries_after_a_minute_not_inside_it(
     await _pass(hass, freezer, 30)
     assert _state(entry) is ConfigEntryState.LOADED
     assert aioclient_mock.call_count == 1
+
+
+async def test_a_setup_cut_off_after_the_request_went_out_is_not_retried_in_a_minute(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The connection was made and then reset: the request may have arrived,
+    # so Static is not asked again inside its 15 minutes.
+    aioclient_mock.get(SCHEDULE_URL, exc=aiohttp.ClientOSError(104, "Connection reset by peer"))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert aioclient_mock.call_count == 1
+
+    # Home Assistant retries at 5, 15, 35 and 75 s. None of those asks again.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    await _pass(hass, freezer, NO_COPY_RETRY_S + 30)
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert aioclient_mock.call_count == 0
 
 
 async def test_an_unusable_schedule_does_not_cost_the_good_one(

@@ -42,7 +42,8 @@ COUNTS_URL = "https://staticradio.app/api/counts"
 SCHEDULE_MIN_INTERVAL_S = 15 * 60  # the guide's floor, and Schedule.pm's REFRESH_SECONDS
 # With no copy in hand, a request that never reached Static (no network yet,
 # no DNS) is tried again after this. Anything Static answered, an error
-# included, waits the full SCHEDULE_MIN_INTERVAL_S.
+# included, and anything that failed once the request was on its way, waits
+# the full SCHEDULE_MIN_INTERVAL_S.
 NO_COPY_RETRY_S = 60
 COUNTS_MIN_INTERVAL_S = 60
 # Counts this old are no longer shown: a number from Static's last answer is
@@ -70,8 +71,18 @@ class Response:
         return None
 
 
+class UnreachedError(OSError):
+    """A GET that failed before a request was sent: no route, no name, no connection.
+
+    A fetch raises it for those failures only. A connection that was made and
+    then reset may have carried the request, so that is any other error.
+    """
+
+
 # Performs one GET of a URL with the given headers. It must follow redirects
-# and must not add, drop or rewrite the headers it is given.
+# and must not add, drop or rewrite the headers it is given. It raises
+# UnreachedError when no connection could be made, and anything else for a
+# failure after that.
 Fetch = Callable[[str, Mapping[str, str]], Awaitable[Response]]
 
 
@@ -189,9 +200,10 @@ class ScheduleClient:
             try:
                 response = await self._fetch(SCHEDULE_URL, headers)
             except Exception as err:
-                # A connection or name lookup that failed never reached Static.
-                # A timeout may have, so it waits the full floor.
-                self._unreached = isinstance(err, OSError) and not isinstance(err, TimeoutError)
+                # A connection that was never made did not reach Static. A
+                # timeout or a reset connection may have, so each waits the
+                # full floor.
+                self._unreached = isinstance(err, UnreachedError)
                 self._trouble.failed("fetch failed: %s", reason(err))
                 return self._raw
             self._unreached = False

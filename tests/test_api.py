@@ -24,6 +24,7 @@ from custom_components.static_radio.api import (
     CountsClient,
     Response,
     ScheduleClient,
+    UnreachedError,
     log_request,
     request_headers,
     user_agent,
@@ -205,7 +206,7 @@ def test_no_copy_yet_and_a_failure_gives_none() -> None:
 
 def test_with_no_copy_yet_a_request_that_never_reached_static_is_tried_again_soon() -> None:
     clock = Clock()
-    host = FakeHost(OSError("no route"), Response(503, {}, b""), _ok(SCHEDULE, '"abc"'))
+    host = FakeHost(UnreachedError("no route"), Response(503, {}, b""), _ok(SCHEDULE, '"abc"'))
     client = ScheduleClient(host.fetch, "0.1.0", clock)
 
     async def run() -> None:
@@ -227,10 +228,18 @@ def test_with_no_copy_yet_a_request_that_never_reached_static_is_tried_again_soo
     assert NO_COPY_RETRY_S < SCHEDULE_MIN_INTERVAL_S
 
 
-def test_with_no_copy_yet_a_timeout_waits_the_full_floor() -> None:
-    # A request that timed out may well have reached Static.
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError(),  # a request that timed out may well have reached Static
+        ConnectionResetError("reset by peer"),  # so may one cut after it was sent
+    ],
+)
+def test_with_no_copy_yet_a_failure_that_may_have_reached_static_waits_the_full_floor(
+    error: Exception,
+) -> None:
     clock = Clock()
-    host = FakeHost(TimeoutError(), _ok(SCHEDULE, '"abc"'))
+    host = FakeHost(error, _ok(SCHEDULE, '"abc"'))
     client = ScheduleClient(host.fetch, "0.1.0", clock)
 
     async def run() -> None:
