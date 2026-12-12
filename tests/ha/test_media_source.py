@@ -1,7 +1,8 @@
 """The media browser: stations by name, and inside each, what is on with its links.
 
 Now-playing never appears without the episode and Support addresses beside
-it, a bulletin never has a Support entry, and nothing can be played yet.
+it, a bulletin never has a Support entry, and what a station plays is the
+speaker's own live stream, never an episode's address.
 """
 
 from __future__ import annotations

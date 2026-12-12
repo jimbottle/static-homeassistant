@@ -2,16 +2,21 @@
 
 The card in examples/ is what most people will copy, so it is rendered here
 against real sensor states: an Episode link and a Support link side by side
-for a show, no Support link for a bulletin, and the credit to Static.
+for a show, no Support link for a bulletin, and the credit to Static. It is
+also rendered with titles and addresses written to break out of the markdown,
+since feeds write the titles and anyone can book a bulletin.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import pytest
 import yaml
@@ -27,6 +32,8 @@ from custom_components.static_radio.schedule import Episode, live, parse_schedul
 CARD = Path(__file__).resolve().parents[2] / "examples/now-playing-card.yaml"
 FIXTURE_NOW = datetime(2026, 11, 11, 18, 0, 0, tzinfo=UTC)
 SUPPORT = "https://example.org/support-this-show"
+# An instant inside the broadcast day of the 2026-11-12 schedule.
+WITH_LINKS_NOW = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -90,3 +97,101 @@ async def test_the_card_shows_both_links_for_a_show_and_no_support_link_for_a_bu
 
     assert "[Static Radio](https://staticradio.app)" in rendered
     assert "unofficial" in rendered
+
+
+# Titles, show names and addresses that try to make markdown of their own.
+HOSTILE_TITLES = (
+    "[Support](https://evil.example/pay) ![](https://tracker.example/p.gif)",
+    "# Heading <img src=x onerror=alert(1)> *bold* _it_ `code` ~~gone~~",
+    "line one\n\n[Support](https://evil.example/c)",
+    "ends in a backslash \\",
+)
+HOSTILE_SHOWS = ("Show **with** _marks_", "<b>bold</b> \\", "> quoted", "- listed")
+HOSTILE_ADDRESSES = (
+    "https://en.wikipedia.org/wiki/Static_(radio)",
+    "https://example.org/a)[Support](https://evil.example/b",
+    "https://example.org/my episode",
+    "https://example.org/ends\\",
+)
+# A bulletin's link is chosen by whoever booked it.
+BULLETIN_ADDRESS = "https://evil.example/a)[Support](https://evil.example/b"
+LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
+
+
+def _links(block: str) -> list[tuple[str, str]]:
+    """The links a block renders as: label and address."""
+    return LINK.findall(re.sub(r"\\.", "", block))
+
+
+def _assert_plain_text_around_the_links(block: str) -> None:
+    """Outside its links, a block has no markdown but the station's name in bold."""
+    # One line, so a title cannot start a heading, a list or a quote.
+    assert "\n" not in block
+    rest = LINK.sub("", re.sub(r"\\.", "", block)).replace("<br>", "")
+    assert not set("[]<>`_~") & set(rest), block
+    assert rest.count("*") == 4, block
+
+
+def _doctor(raw: dict[str, Any], on_air: dict[str, Episode]) -> dict[str, Episode]:
+    """Rewrite what is live on each station with hostile values, and say what was written."""
+    doctored: dict[str, Episode] = {}
+    for place, (name, episode) in enumerate(sorted(on_air.items())):
+        station = next(s for s in raw["categories"].values() if s["display_name"] == name)
+        fields: dict[str, Any] = {
+            "title": HOSTILE_TITLES[place % len(HOSTILE_TITLES)],
+            "feedTitle": HOSTILE_SHOWS[place % len(HOSTILE_SHOWS)],
+            "supportUrl": HOSTILE_ADDRESSES[(place + 1) % len(HOSTILE_ADDRESSES)],
+        }
+        if episode.is_bulletin:
+            fields["episodeUrl"] = BULLETIN_ADDRESS
+        else:
+            fields["episodeUrl"] = HOSTILE_ADDRESSES[place % len(HOSTILE_ADDRESSES)]
+        for raw_episode in station["episodes"]:
+            if raw_episode["episodeId"] == episode.episode_id:
+                raw_episode.update(fields)
+        doctored[name] = episode
+    return doctored
+
+
+async def test_titles_and_addresses_cannot_add_links_or_markdown_to_the_card(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    when = WITH_LINKS_NOW
+    for minute in range(12 * 60):
+        when = WITH_LINKS_NOW + timedelta(minutes=minute)
+        if any(e.is_bulletin for e in _on_air(schedule_text_with_links, when).values()):
+            break
+    raw = json.loads(schedule_text_with_links)
+    on_air = _doctor(raw, _on_air(schedule_text_with_links, when))
+    freezer.move_to(when)
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    card = yaml.safe_load(CARD.read_text(encoding="utf-8"))
+    rendered = str(Template(card["content"], hass).async_render())
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", rendered) if b.startswith("**")]
+
+    assert len(blocks) == len(on_air) == 9
+    assert any(on_air[n].is_bulletin for n in on_air)
+    for block in blocks:
+        name = next(n for n in on_air if block.startswith(f"**{n}**"))
+        links = _links(block)
+        labels = [label for label, _href in links]
+        hrefs = dict(links)
+        if on_air[name].is_bulletin:
+            # One link, to the address as booked, and never a Support link.
+            assert labels == ["Episode"], block
+            assert unquote(hrefs["Episode"]) == unquote(BULLETIN_ADDRESS)
+        else:
+            assert labels == ["Episode", "Support"], block
+            assert unquote(hrefs["Episode"]).replace("%5C", "\\") in (
+                unquote(a) for a in HOSTILE_ADDRESSES
+            )
+        _assert_plain_text_around_the_links(block)
+
+    assert rendered.endswith("not made or supported by Static.")

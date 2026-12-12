@@ -43,6 +43,8 @@ from .play import stream_url
 from .schedule import Episode, Station
 from .tune import SELECTORS_KEY
 
+_WEB = ("https://", "http://")
+
 
 async def async_get_media_source(hass: HomeAssistant) -> StaticMediaSource:
     """Home Assistant asks for this when the media browser is first opened."""
@@ -142,9 +144,6 @@ class StaticMediaSource(MediaSource):
             children_media_class=MediaClass.URL,
             children=children,
         )
-
-
-_WEB = ("https://", "http://")
 
 
 def _now_playing(station: Station, episode: Episode) -> str:
