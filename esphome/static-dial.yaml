@@ -141,7 +141,7 @@ script:
           then:
             - script.execute: control_leds_dial_touched
           else:
-            # The stock 26.9.0 action.
+            # The stock 26.11.0 action, the same as 26.9.0's.
             - light.turn_on:
                 brightness: !lambda return min ( max( id(led_ring).current_values.get_brightness() , 0.2f ) + 0.1f , 1.0f );
                 id: voice_assistant_leds
@@ -189,7 +189,7 @@ script:
                       id: control_volume
                       increase_volume: !lambda return clockwise;
           else:
-            # The stock 26.9.0 dial actions, with the direction as a parameter.
+            # The stock 26.11.0 dial actions, the same as 26.9.0's, with the direction as a parameter.
             - script.stop: static_dial_show
             - lambda: |-
                 id(static_tuning) = false;

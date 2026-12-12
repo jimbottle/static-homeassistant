@@ -105,3 +105,8 @@ The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11.
 firmware Home Assistant 2026.12's Labs "Next-generation voice" needs. To go back to the stable base,
 set the package ref to `26.9.0`, the voice_kit ref to `2644f4c794271d735d182ca7ebf899ed46164f4e`,
 and build and upload with `esphome==2026.6.0`.
+
+The 26.11.0 tag points to `c16a4d010f39b06e6b14ef9aea85e2f5f280e20a` (2026-11-13), and its
+`.github/workflows/build.yml` builds with `esphome-version: 2026.11.0b4`. Its dial turns
+(`on_clockwise`, `on_anticlockwise`) and `control_leds_center_button_touched` are the same as
+26.9.0's, so the overlay's copies of them stand. Checked 2026-12-12.
