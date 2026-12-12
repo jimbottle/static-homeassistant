@@ -39,7 +39,7 @@ from custom_components.static_radio.dial import (
     volume_player_for,
 )
 
-START = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)
+START = datetime(2026, 11, 11, 18, 0, 0, tzinfo=UTC)  # inside the saved schedule's day
 SPEAKER = "media_player.kitchen_speaker"  # the player that is tuned
 OWN = "media_player.kitchen_puck_media_player"  # the device's own player
 BUTTON = "event.kitchen_puck_button_press"

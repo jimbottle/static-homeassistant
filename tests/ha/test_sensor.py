@@ -25,7 +25,14 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.static_radio.api import SCHEDULE_URL, Response
-from custom_components.static_radio.schedule import Live, Schedule, live, parse_schedule
+from custom_components.static_radio.coordinator import REFRESH_INTERVAL
+from custom_components.static_radio.schedule import (
+    WRONG_DAY_MS,
+    Live,
+    Schedule,
+    live,
+    parse_schedule,
+)
 
 # An instant inside the saved schedule's broadcast day.
 FIXTURE_NOW = datetime(2026, 11, 11, 18, 0, 0, tzinfo=UTC)
@@ -255,7 +262,26 @@ async def test_the_sensor_changes_when_the_station_moves_on(
         assert state.attributes["support_url"] is None
 
 
-async def test_another_days_schedule_makes_the_sensors_unavailable(
+async def test_the_sensors_follow_the_schedule_in_hand_past_its_day(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    schedule: Schedule,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    await _set_up(hass, entry)
+    assert _state(hass, entry, "nature_01").state != STATE_UNAVAILABLE
+
+    # Static's next file has not come: the loop repeats until it does.
+    late = FIXTURE_NOW + timedelta(milliseconds=WRONG_DAY_MS, hours=1)
+    await _move_to(hass, freezer, late)
+    state = _state(hass, entry, "nature_01")
+    assert state.state == _live(schedule, "nature_01", late).episode.feed_title
+
+
+async def test_a_station_static_renames_takes_its_new_name(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
@@ -264,10 +290,15 @@ async def test_another_days_schedule_makes_the_sensors_unavailable(
 ) -> None:
     aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
     await _set_up(hass, entry)
-    assert _state(hass, entry, "nature_01").state != STATE_UNAVAILABLE
+    assert _state(hass, entry, "news_01").name == "Static Radio (unofficial) News"
 
-    await _move_to(hass, freezer, FIXTURE_NOW + timedelta(hours=31))
-    assert _state(hass, entry, "nature_01").state == STATE_UNAVAILABLE
+    raw: dict[str, Any] = json.loads(schedule_text)
+    raw["categories"]["news_01"]["display_name"] = "Headlines"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    await _move_to(hass, freezer, FIXTURE_NOW + REFRESH_INTERVAL + timedelta(seconds=5))
+
+    assert _state(hass, entry, "news_01").name == "Static Radio (unofficial) Headlines"
 
 
 async def test_a_reload_does_not_ask_any_feed_again(

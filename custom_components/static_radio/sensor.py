@@ -8,8 +8,9 @@ entity's picture when the schedule gives a web address for it; a few shows'
 art is built into Static's own apps, and those fall back to the icon.
 
 Stations are read from the schedule, so a station that joins the dial gets a
-sensor and one that leaves goes unavailable. Each sensor changes at the
-moment its station moves to the next episode. It touches no audio.
+sensor, one that leaves goes unavailable, and one that Static renames takes
+its new name. Each sensor changes at the moment its station moves to the next
+episode. It touches no audio.
 
 Each station also has a listeners sensor with Static's live count. Those start
 disabled: Static is asked for the counts, once a minute, only while at least
@@ -112,7 +113,7 @@ class NowPlayingSensor(CoordinatorEntity[StaticCoordinator], SensorEntity):
 
     @property
     def available(self) -> bool:
-        """Unavailable off the dial, and while the schedule is another day's.
+        """Unavailable off the dial.
 
         A failed refresh alone does not make it unavailable: the copy in hand
         still says what is on.
@@ -147,6 +148,8 @@ class NowPlayingSensor(CoordinatorEntity[StaticCoordinator], SensorEntity):
     @callback
     def _follow_the_station(self) -> None:
         """Read what is live; on a new episode, start over on its Support link."""
+        if (station := self.coordinator.data.station(self._station_id)) is not None:
+            self._attr_name = station.display_name
         found = self.coordinator.live(self._station_id)
         episode = found.episode if found is not None else None
         if episode == self._episode:
@@ -208,11 +211,21 @@ class ListenersSensor(CoordinatorEntity[CountsCoordinator], SensorEntity):
         # floor still holds if several sensors are added together.
         await self.coordinator.async_request_refresh()
 
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if (station := self._schedule.data.station(self._station_id)) is not None:
+            self._attr_name = f"{station.display_name} listeners"
+        super()._handle_coordinator_update()
+
     @property
     def available(self) -> bool:
-        """Unavailable once the station has left the dial."""
+        """Unavailable once the station has left the dial, or the counts are not current."""
         on_the_dial = self._schedule.data.station(self._station_id) is not None
-        return on_the_dial and self.coordinator.data is not None
+        return (
+            on_the_dial
+            and self.coordinator.last_update_success
+            and self.coordinator.data is not None
+        )
 
     @property
     def native_value(self) -> int | None:
