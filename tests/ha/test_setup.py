@@ -1,7 +1,7 @@
 """Setup, the schedule's upkeep and unloading, inside Home Assistant.
 
-These hold the integration to what it promised Static at the point where it
-meets a real HTTP session: one address, GET, the User-Agent, the 15-minute
+These hold the integration to the ground rules in Static's developer guide at
+the point where it meets a real HTTP session: one address, GET, the User-Agent, the 15-minute
 floor through reloads and failed setups, and If-None-Match.
 """
 
@@ -11,8 +11,9 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import aiohttp
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
@@ -24,13 +25,14 @@ from pytest_homeassistant_custom_component.common import (
 )
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.static_radio.api import SCHEDULE_URL
+from custom_components.static_radio.api import NO_COPY_RETRY_S, SCHEDULE_URL
 from custom_components.static_radio.const import DOMAIN
 from custom_components.static_radio.coordinator import (
     REFRESH_INTERVAL,
     SCHEMA_ISSUE,
     StaticCoordinator,
 )
+from custom_components.static_radio.schedule import WRONG_DAY_MS
 
 MANIFEST = json.loads(
     (
@@ -112,36 +114,63 @@ async def test_a_reload_does_not_ask_static_again(
     assert aioclient_mock.call_count == 1
 
 
-async def test_a_failed_setup_retries_without_asking_inside_the_floor(
+async def _pass(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int) -> None:
+    for _ in range(seconds // 5):
+        freezer.tick(timedelta(seconds=5))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+
+async def test_a_failed_setup_retries_after_a_minute_not_inside_it(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     schedule_text: str,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    aioclient_mock.get(SCHEDULE_URL, status=503)
+    # Home Assistant started before the network was up: the request never left.
+    no_route = aiohttp.ClientConnectorError(Mock(), OSError(101, "Network is unreachable"))
+    aioclient_mock.get(SCHEDULE_URL, exc=no_route)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "Static's schedule could not be fetched or used"
+    assert aioclient_mock.call_count == 1
+
+    # Home Assistant retries at 5, 15 and 35 s. None of those asks again.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    await _pass(hass, freezer, NO_COPY_RETRY_S - 5)
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert aioclient_mock.call_count == 0
+
+    # The retry at 75 s asks, and setup completes: not a quarter of an hour on.
+    await _pass(hass, freezer, 30)
+    assert _state(entry) is ConfigEntryState.LOADED
+    assert aioclient_mock.call_count == 1
+
+
+async def test_a_setup_cut_off_after_the_request_went_out_is_not_retried_in_a_minute(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The connection was made and then reset: the request may have arrived,
+    # so Static is not asked again inside its 15 minutes.
+    aioclient_mock.get(SCHEDULE_URL, exc=aiohttp.ClientOSError(104, "Connection reset by peer"))
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert _state(entry) is ConfigEntryState.SETUP_RETRY
     assert aioclient_mock.call_count == 1
 
-    # Home Assistant retries within seconds. The floor still holds.
-    for _ in range(3):
-        freezer.tick(timedelta(minutes=2))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    assert _state(entry) is ConfigEntryState.SETUP_RETRY
-    assert aioclient_mock.call_count == 1
-
-    # Past the floor, the next retry asks, and setup completes.
+    # Home Assistant retries at 5, 15, 35 and 75 s. None of those asks again.
     aioclient_mock.clear_requests()
     aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
-    for _ in range(8):
-        freezer.tick(timedelta(minutes=2))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-    assert _state(entry) is ConfigEntryState.LOADED
-    assert aioclient_mock.call_count == 1
+    await _pass(hass, freezer, NO_COPY_RETRY_S + 30)
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert aioclient_mock.call_count == 0
 
 
 async def test_an_unusable_schedule_does_not_cost_the_good_one(
@@ -281,7 +310,50 @@ async def test_an_unfamiliar_schedule_format_raises_a_notice_that_clears_itself(
     remove()
 
 
-async def test_the_notice_goes_with_the_entry_and_returns_on_a_reload(
+async def test_a_newer_format_that_cannot_be_read_still_raises_the_notice(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    issues = ir.async_get(hass)
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text, headers={"ETag": '"v8"'})
+    coordinator = await _set_up(hass, entry)
+    remove = coordinator.async_add_listener(lambda: None)
+
+    # Static moves to a format whose shape this integration cannot read.
+    unreadable = json.loads(schedule_text) | {"schema_version": 9, "categories": []}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(unreadable), headers={"ETag": '"v9"'})
+    freezer.tick(REFRESH_INTERVAL + timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert len(coordinator.data.stations) == 9  # the copy in hand plays on
+    issue = issues.async_get_issue(DOMAIN, SCHEMA_ISSUE)
+    assert issue is not None
+    assert issue.translation_placeholders == {"found": "9", "expected": "8"}
+    remove()
+
+
+async def test_a_first_file_in_a_format_that_cannot_be_read_raises_the_notice(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+) -> None:
+    unreadable = json.loads(schedule_text) | {"schema_version": 9, "categories": []}
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(unreadable))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
+    assert entry.reason == "Static's schedule could not be fetched or used"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, SCHEMA_ISSUE) is not None
+
+
+async def test_the_notice_stays_through_a_reload_ignored_and_goes_with_the_entry(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
@@ -291,12 +363,19 @@ async def test_the_notice_goes_with_the_entry_and_returns_on_a_reload(
     newer = json.loads(schedule_text) | {"schema_version": 9}
     aioclient_mock.get(SCHEDULE_URL, text=json.dumps(newer))
     await _set_up(hass, entry)
+    issues.async_ignore(DOMAIN, SCHEMA_ISSUE, True)
 
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert issues.async_get_issue(DOMAIN, SCHEMA_ISSUE) is not None
+    issue = issues.async_get_issue(DOMAIN, SCHEMA_ISSUE)
+    assert issue is not None
+    assert issue.dismissed_version is not None  # the listener's choice holds
 
     assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, SCHEMA_ISSUE) is not None
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert issues.async_get_issue(DOMAIN, SCHEMA_ISSUE) is None
 
@@ -312,7 +391,14 @@ async def test_the_usual_format_raises_no_notice(
     assert ir.async_get(hass).async_get_issue(DOMAIN, SCHEMA_ISSUE) is None
 
 
-async def test_another_days_schedule_is_never_live(
+def _shifted(schedule_text: str, by: timedelta) -> str:
+    """The saved schedule moved to another broadcast day."""
+    raw = json.loads(schedule_text)
+    epoch = datetime.fromisoformat(raw["daily_epoch_utc"]) + by
+    return json.dumps(raw | {"daily_epoch_utc": epoch.isoformat()})
+
+
+async def test_the_schedule_in_hand_plays_on_until_the_next_one_arrives(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
@@ -323,9 +409,82 @@ async def test_another_days_schedule_is_never_live(
     coordinator = await _set_up(hass, entry)
     assert coordinator.live(STATION) is not None
     assert coordinator.live("no_such_station") is None
+    woken: list[int] = []
+    remove = coordinator.async_add_listener(lambda: woken.append(1))
 
-    freezer.move_to(FIXTURE_NOW + timedelta(hours=31))
-    assert coordinator.live(STATION) is None
+    # Static's next file is a day late: the loop goes on, as the guide says.
+    late = FIXTURE_NOW + timedelta(milliseconds=WRONG_DAY_MS) + timedelta(minutes=30)
+    freezer.move_to(late)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert coordinator.live(STATION) is not None
+
+    # Listeners are still woken when a station moves on.
+    late_ms = int(late.timestamp() * 1000)
+    first = min(
+        found.next_at_ms
+        for station in coordinator.data.stations
+        if (found := coordinator.live(station.station_id)) is not None
+    )
+    assert first - late_ms < REFRESH_INTERVAL.total_seconds() * 1000, "pick another instant"
+    woken.clear()
+    freezer.move_to(late + timedelta(milliseconds=first - late_ms - 1000))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert woken == []
+    freezer.move_to(late + timedelta(milliseconds=first - late_ms))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert woken == [1]
+    remove()
+
+
+async def test_a_fetched_file_for_another_day_is_not_taken(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text, headers={"ETag": '"today"'})
+    coordinator = await _set_up(hass, entry)
+    before = coordinator.data
+    remove = coordinator.async_add_listener(lambda: None)
+
+    # A stale copy from a cache, two days old.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        SCHEDULE_URL,
+        text=_shifted(schedule_text, timedelta(days=-2)),
+        headers={"ETag": '"old"'},
+    )
+    freezer.tick(REFRESH_INTERVAL + timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 1
+    assert coordinator.data is before
+    assert coordinator.live(STATION) is not None
+
+    # Its ETag is not kept, so it cannot come back as a 304.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, status=304)
+    freezer.tick(REFRESH_INTERVAL + timedelta(seconds=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _headers(aioclient_mock, 0)["if-none-match"] == '"today"'
+    remove()
+
+
+async def test_a_first_file_for_another_day_is_not_taken(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+) -> None:
+    aioclient_mock.get(SCHEDULE_URL, text=_shifted(schedule_text, timedelta(days=2)))
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(entry) is ConfigEntryState.SETUP_RETRY
 
 
 async def test_unloading_leaves_nothing_running(

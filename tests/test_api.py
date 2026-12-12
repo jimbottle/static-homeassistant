@@ -16,12 +16,15 @@ import pytest
 
 from custom_components.static_radio.api import (
     COUNTS_MIN_INTERVAL_S,
+    COUNTS_STALE_S,
     COUNTS_URL,
+    NO_COPY_RETRY_S,
     SCHEDULE_MIN_INTERVAL_S,
     SCHEDULE_URL,
     CountsClient,
     Response,
     ScheduleClient,
+    UnreachedError,
     log_request,
     request_headers,
     user_agent,
@@ -201,6 +204,130 @@ def test_no_copy_yet_and_a_failure_gives_none() -> None:
     assert client.raw is None
 
 
+def test_with_no_copy_yet_a_request_that_never_reached_static_is_tried_again_soon() -> None:
+    clock = Clock()
+    host = FakeHost(UnreachedError("no route"), Response(503, {}, b""), _ok(SCHEDULE, '"abc"'))
+    client = ScheduleClient(host.fetch, "0.1.0", clock)
+
+    async def run() -> None:
+        assert await client.get() is None
+        clock.now += NO_COPY_RETRY_S - 1
+        assert await client.get() is None
+        assert len(host.requests) == 1  # not inside the minute
+        clock.now += 1
+        assert await client.get() is None  # the 503: Static answered
+        # Anything Static answered, an error included, waits the full floor.
+        clock.now += SCHEDULE_MIN_INTERVAL_S - 1
+        assert await client.get() is None
+        assert len(host.requests) == 2
+        clock.now += 1
+        assert await client.get() == SCHEDULE
+
+    asyncio.run(run())
+    assert len(host.requests) == 3
+    assert NO_COPY_RETRY_S < SCHEDULE_MIN_INTERVAL_S
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError(),  # a request that timed out may well have reached Static
+        ConnectionResetError("reset by peer"),  # so may one cut after it was sent
+    ],
+)
+def test_with_no_copy_yet_a_failure_that_may_have_reached_static_waits_the_full_floor(
+    error: Exception,
+) -> None:
+    clock = Clock()
+    host = FakeHost(error, _ok(SCHEDULE, '"abc"'))
+    client = ScheduleClient(host.fetch, "0.1.0", clock)
+
+    async def run() -> None:
+        assert await client.get() is None
+        clock.now += SCHEDULE_MIN_INTERVAL_S - 1
+        assert await client.get() is None
+        assert len(host.requests) == 1
+        clock.now += 1
+        assert await client.get() == SCHEDULE
+
+    asyncio.run(run())
+
+
+def test_with_no_copy_yet_a_file_that_cannot_be_used_waits_the_full_floor() -> None:
+    # The same file would come back: asking every minute would only fetch it again.
+    clock = Clock()
+    unusable = {"schema_version": 8, "categories": {"news_01": "not a station"}}
+    host = FakeHost(_ok(unusable, '"x"'), _ok(SCHEDULE, '"abc"'))
+
+    def check(raw: dict[str, Any]) -> None:
+        if raw == unusable:
+            raise ValueError("nothing playable")
+
+    client = ScheduleClient(host.fetch, "0.1.0", clock, check=check)
+
+    async def run() -> None:
+        assert await client.get() is None
+        clock.now += SCHEDULE_MIN_INTERVAL_S - 1
+        assert await client.get() is None
+        assert len(host.requests) == 1
+        clock.now += 1
+        assert await client.get() == SCHEDULE
+
+    asyncio.run(run())
+    assert len(host.requests) == 2
+
+
+def test_the_version_of_a_file_that_cannot_be_used_is_still_seen() -> None:
+    clock = Clock()
+    good = {"schema_version": 8, "categories": {"news_01": {}}}
+    host = FakeHost(
+        _ok(good, '"good"'),
+        _ok({"schema_version": 9, "categories": []}, '"v9"'),
+        _ok({"categories": []}),
+    )
+    client = ScheduleClient(host.fetch, "0.1.0", clock, check=_refuse_empty)
+
+    async def run() -> list[int | None]:
+        seen = [client.seen_version]
+        await client.get()
+        seen.append(client.seen_version)
+        for _ in range(2):
+            clock.now += SCHEDULE_MIN_INTERVAL_S
+            assert await client.get() == good
+            seen.append(client.seen_version)
+        return seen
+
+    assert asyncio.run(run()) == [None, 8, 9, 0]
+
+
+def test_a_failure_is_logged_with_its_reason_once_then_quietly_until_it_recovers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = Clock()
+    host = FakeHost(
+        _ok(SCHEDULE, '"abc"'),
+        TimeoutError(),  # aiohttp's total timeout: an empty message
+        Response(503, {}, b""),
+        Response(304, {}, b""),
+    )
+    client = ScheduleClient(host.fetch, "0.1.0", clock)
+    caplog.set_level(logging.DEBUG, logger="custom_components.static_radio.api")
+
+    async def run() -> None:
+        await client.get()
+        for _ in range(3):
+            clock.now += SCHEDULE_MIN_INTERVAL_S
+            await client.get()
+
+    asyncio.run(run())
+    logged = [(r.levelno, r.getMessage()) for r in caplog.records if r.name.endswith(".api")]
+    assert logged == [
+        (logging.WARNING, "schedule: fetch failed: TimeoutError"),
+        (logging.DEBUG, "schedule: HTTP 503"),
+        (logging.INFO, "schedule: fetched again"),
+    ]
+
+
 def test_at_most_four_schedule_requests_in_an_hour() -> None:
     clock = Clock()
     host = FakeHost(_ok(SCHEDULE, '"abc"'), *[Response(304, {}, b"") for _ in range(10)])
@@ -252,7 +379,7 @@ def test_counts_are_fetched_at_most_once_a_minute() -> None:
     assert all(h["User-Agent"] == "HomeAssistant-Static/0.1.0" for _, h in host.requests)
 
 
-def test_counts_never_fail_the_caller() -> None:
+def test_counts_never_fail_the_caller_while_the_last_ones_are_recent() -> None:
     clock = Clock()
     host = FakeHost(
         _ok({"counts": {"news_01": 3}}),
@@ -269,6 +396,34 @@ def test_counts_never_fail_the_caller() -> None:
             assert await client.get() == {"news_01": 3}
 
     asyncio.run(run())
+
+
+def test_counts_that_have_gone_stale_are_not_given_as_current() -> None:
+    clock = Clock()
+    host = FakeHost(
+        _ok({"counts": {"news_01": 3}}),
+        *[OSError("down") for _ in range(COUNTS_STALE_S // COUNTS_MIN_INTERVAL_S)],
+        _ok({"counts": {"news_01": 5}}),
+    )
+    client = CountsClient(host.fetch, "0.1.0", clock)
+
+    async def run() -> list[dict[str, int | None] | None]:
+        seen = [await client.get()]
+        for _ in range(COUNTS_STALE_S // COUNTS_MIN_INTERVAL_S + 1):
+            clock.now += COUNTS_MIN_INTERVAL_S
+            seen.append(await client.get())
+        return seen
+
+    seen = asyncio.run(run())
+    assert seen[0] == {"news_01": 3}
+    assert seen[-3] == {"news_01": 3}  # four minutes on: still the last numbers
+    assert seen[-2] is None  # five minutes without an answer: none to show
+    assert seen[-1] == {"news_01": 5}  # Static answers again
+
+
+def test_no_counts_yet_and_a_failure_gives_none() -> None:
+    client = CountsClient(FakeHost(OSError("down")).fetch, "0.1.0", Clock())
+    assert asyncio.run(client.get()) is None
 
 
 def test_header_lookup_ignores_case() -> None:

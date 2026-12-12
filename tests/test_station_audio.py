@@ -8,29 +8,40 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import http.server
 import itertools
+import logging
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from array import array
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
 
 from custom_components.static_radio import station_audio
-from custom_components.static_radio.schedule import GAP_MS, Episode, Schedule, Station
+from custom_components.static_radio.schedule import (
+    GAP_MS,
+    WRONG_DAY_MS,
+    Episode,
+    Schedule,
+    Station,
+)
 from custom_components.static_radio.segments import OPENING_MS
 from custom_components.static_radio.station_audio import (
     BYTES_PER_MS,
     MAX_AHEAD_MS,
     MAX_RETRIES,
+    NO_SCHEDULE_MS,
     PIECE_MS,
     SAMPLE_RATE,
     EpisodeFailedError,
+    EpisodeUnplayableError,
     Listen,
     Source,
     station_pcm,
@@ -48,23 +59,33 @@ LEAD_MS = 1300
 def tone(hz: int, ms: int) -> bytes:
     """An MP3 of a sine tone, made in memory."""
     command = [
-            FFMPEG or "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            f"sine=frequency={hz}:sample_rate=44100:duration={ms / 1000}",
-            "-b:a",
-            "64k",
-            "-f",
-            "mp3",
-            "pipe:1",
+        FFMPEG or "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"sine=frequency={hz}:sample_rate=44100:duration={ms / 1000}",
+        "-b:a", "64k", "-f", "mp3", "pipe:1",
     ]  # fmt: skip
     return subprocess.run(  # noqa: S603
         command, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120
     ).stdout
+
+
+def steps(ms: int) -> bytes:
+    """An MP3 whose pitch is 300 Hz in its first second and 100 Hz higher each second after.
+
+    Where in the file a stretch of the stream comes from can be heard in it.
+    """
+    command = [
+        FFMPEG or "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"aevalsrc=sin(2*PI*(300+100*floor(t))*t):s=44100:d={ms / 1000}",
+        "-b:a", "64k", "-f", "mp3", "pipe:1",
+    ]  # fmt: skip
+    return subprocess.run(  # noqa: S603
+        command, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120
+    ).stdout
+
+
+def step_hz(second: int) -> int:
+    """The pitch of steps() in that second of the file."""
+    return 300 + 100 * second
 
 
 def episode(name: str, duration_ms: int, *, bulletin: bool = False) -> Episode:
@@ -162,7 +183,9 @@ def collect(listen: Listen, ms: int) -> bytes:
     return asyncio.run(asyncio.wait_for(run(), timeout=120))
 
 
-def listen_to(schedule: Schedule | None, host: Host, *, clock=lambda: NOW_MS) -> Listen:  # type: ignore[no-untyped-def]
+def listen_to(
+    schedule: Schedule | None, host: Host, *, clock: Callable[[], int] = lambda: NOW_MS
+) -> Listen:
     return Listen(
         station_id="test_01",
         lead_ms=LEAD_MS,
@@ -170,6 +193,7 @@ def listen_to(schedule: Schedule | None, host: Host, *, clock=lambda: NOW_MS) ->
         schedule=lambda: schedule,
         open_episode=host.open,
         ffmpeg=FFMPEG or "ffmpeg",
+        pace_ms=clock,
     )
 
 
@@ -251,27 +275,51 @@ def test_a_failing_host_is_tried_three_times_then_left_until_the_next_episode(
     assert [name for name, _ in host.asked].count("one") == 1 + MAX_RETRIES
 
 
+def test_an_episode_its_host_serves_unplayably_is_asked_for_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Asking again would bring the same unplayable file, so the slot is left quiet."""
+    monkeypatch.setattr(station_audio, "RETRY_MS", 200)
+
+    class Unplayable(Host):
+        async def open(self, ep: Episode, start_ms: int) -> Source:
+            self.asked.append((ep.episode_id, start_ms))
+            raise EpisodeUnplayableError("its index is at the end and the host has no ranges")
+
+    host = Unplayable({})
+    schedule = schedule_of(
+        episode("one", 4000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
+    )
+    pcm = collect(listen_to(schedule, host), OPENING_MS + 4000 + GAP_MS)
+    assert len(pcm) == (OPENING_MS + 4000 + GAP_MS) * BYTES_PER_MS
+    assert [name for name, _ in host.asked].count("one") == 1
+
+
 def test_a_host_that_keeps_cutting_a_long_download_is_followed_to_the_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each try plays on from the last, and one that got somewhere starts the count over."""
     monkeypatch.setattr(station_audio, "RETRY_MS", 200)
     monkeypatch.setattr(station_audio, "PROGRESS_MS", 1000)
-    host = Host({"one": tone(440, 12000), "two": tone(880, 3000)}, cut_ms=2000)
+    host = Host({"one": steps(12000), "two": tone(880, 3000)}, cut_ms=2000)
     schedule = schedule_of(
         episode("one", 12000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
     )
     pcm = collect(listen_to(schedule, host), OPENING_MS + 12000 + GAP_MS)
     asked = [start for name, start in host.asked if name == "one"]
     assert len(asked) > 1 + MAX_RETRIES
-    assert asked == sorted(asked) and asked[0] == 0
-    at = OPENING_MS  # the last cut is at 10 s: listen after it
-    assert pitch(part(pcm, at + 10300, at + 11700)) == pytest.approx(440, abs=8)
+    assert asked[0] == 0
+    # Each try starts where the last one stopped, never back at the beginning.
+    assert all(a < b for a, b in itertools.pairwise(asked)), asked
+    at = OPENING_MS  # the cuts are every 2 s: listen between them
+    for second in (1, 3, 5, 7, 9, 11):
+        heard = part(pcm, at + second * 1000 + 300, at + second * 1000 + 700)
+        assert pitch(heard) == pytest.approx(step_hz(second), abs=8), second
 
 
 def test_a_slow_host_costs_some_of_the_episode_and_none_of_the_timeline() -> None:
     """With a real clock: silence stands in, and the covered part is dropped."""
-    host = Host({"one": tone(440, 8000), "two": tone(880, 3000)}, slow_s=1.8)
+    host = Host({"one": steps(8000), "two": tone(880, 3000)}, slow_s=1.8)
     started = time.time()
     schedule = schedule_of(
         episode("one", 8000),
@@ -285,7 +333,11 @@ def test_a_slow_host_costs_some_of_the_episode_and_none_of_the_timeline() -> Non
     # The reader had 3.2 s in hand and silence starts once that falls under
     # 2 s, so about 0.6 s of the episode is covered before the host answers.
     assert loudness(part(pcm, at, at + 300)) == 0
-    assert pitch(part(pcm, at + 1500, at + 7500)) == pytest.approx(440, abs=5)
+    # After that, each second of the stream is the same second of the file:
+    # the part the silence covered was dropped, not played late.
+    for second in range(3, 8):
+        heard = part(pcm, at + second * 1000 + 150, at + second * 1000 + 850)
+        assert pitch(heard) == pytest.approx(step_hz(second), abs=8), second
     # And episode two still starts on its own millisecond.
     at += 8000 + GAP_MS
     assert loudness(part(pcm, at - 300, at - 20)) < 0.01
@@ -299,14 +351,29 @@ def test_with_no_schedule_the_stream_stays_quiet_and_keeps_going() -> None:
     assert host.asked == []
 
 
+def test_a_schedule_past_its_day_plays_on_until_the_next_one_arrives() -> None:
+    host = Host({"one": tone(440, 4000), "two": tone(880, 3000)})
+    loop_ms = 4000 + GAP_MS + 3000 + GAP_MS
+    loops = WRONG_DAY_MS // loop_ms + 1  # whole loops, so the same moment of episode one
+    schedule = schedule_of(
+        episode("one", 4000),
+        episode("two", 3000),
+        first_starts_ms=heard_first_ms(1500) - loops * loop_ms,
+    )
+    assert not schedule.is_current_day(NOW_MS)
+    pcm = collect(listen_to(schedule, host), OPENING_MS + 2000)
+
+    assert host.asked[:1] == [("one", 1500)]
+    assert pitch(part(pcm, OPENING_MS + 300, OPENING_MS + 1900)) == pytest.approx(440, abs=5)
+
+
 def test_the_spoken_opening_is_sent_first_and_padded_to_the_least_opening() -> None:
     spoken = (array("h", [1000, 1000]) * (SAMPLE_RATE // 2)).tobytes()  # half a second
     host = Host({"one": tone(440, 4000), "two": tone(880, 3000)})
     schedule = schedule_of(
         episode("one", 4000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
     )
-    listen = listen_to(schedule, host)
-    listen = Listen(**{**{f: getattr(listen, f) for f in listen.__slots__}, "opening": spoken})
+    listen = dataclasses.replace(listen_to(schedule, host), opening=spoken)
     pcm = collect(listen, OPENING_MS + 2000)
     assert pcm[: len(spoken)] == spoken
     assert loudness(part(pcm, 500, OPENING_MS)) == 0
@@ -551,3 +618,267 @@ def test_a_warning_never_carries_a_signed_address(caplog: pytest.LogCaptureFixtu
     assert "cdn.example/a%2Fb.mp3" in caplog.text
     assert "SECRET" not in caplog.text
     assert "session_id" not in caplog.text
+
+
+def test_the_episode_is_played_at_its_gain() -> None:
+    """gainDb is Static's loudness correction: -20 dB is a tenth of the level."""
+    heard: dict[float, float] = {}
+    for gain_db in (0.0, -20.0):
+        host = Host({"one": tone(440, 3000)})
+        one = dataclasses.replace(episode("one", 3000), gain_db=gain_db)
+        schedule = schedule_of(one, first_starts_ms=heard_first_ms(0))
+        pcm = collect(listen_to(schedule, host), OPENING_MS + 2500)
+        heard[gain_db] = loudness(part(pcm, OPENING_MS + 300, OPENING_MS + 2300))
+    assert heard[0.0] > 0.05
+    assert heard[-20.0] / heard[0.0] == pytest.approx(0.1, abs=0.01)
+
+
+def test_a_bulletin_is_heard_where_it_falls_and_cut_at_30_s() -> None:
+    host = Host({"spot": tone(660, 35_000), "two": tone(880, 3000)})
+    schedule = schedule_of(
+        episode("spot", 35_000, bulletin=True),
+        episode("two", 3000),
+        first_starts_ms=heard_first_ms(0),
+    )
+    pcm = collect(listen_to(schedule, host), OPENING_MS + 35_000 + GAP_MS + 2000)
+    at = OPENING_MS
+    for second in (0, 10, 20, 29):
+        heard = part(pcm, at + second * 1000 + 200, at + second * 1000 + 800)
+        assert pitch(heard) == pytest.approx(660, abs=5), second
+    # Its file runs on, and so does its slot: silence from 30 s to the next episode.
+    assert loudness(part(pcm, at + 30_000 + 20, at + 35_000 + GAP_MS - 20)) == 0
+    at += 35_000 + GAP_MS
+    assert pitch(part(pcm, at + 300, at + 1900)) == pytest.approx(880, abs=5)
+
+
+def test_with_under_a_second_of_an_episode_left_the_next_one_is_waited_for_quietly() -> None:
+    host = Host({"one": tone(440, 4000), "two": tone(880, 3000)})
+    schedule = schedule_of(
+        episode("one", 4000), episode("two", 3000), first_starts_ms=heard_first_ms(3500)
+    )
+    pcm = collect(listen_to(schedule, host), OPENING_MS + 500 + GAP_MS + 2000)
+    assert host.asked == [("two", 0)]  # not half a second of episode one
+    assert loudness(part(pcm, 0, OPENING_MS + 500 + GAP_MS)) == 0
+    at = OPENING_MS + 500 + GAP_MS
+    assert pitch(part(pcm, at + 300, at + 1900)) == pytest.approx(880, abs=5)
+
+
+def take_everything_for(listen: Listen, seconds: float) -> int:
+    """How many bytes a reader that takes all it is given gets in that time."""
+    taken = 0
+
+    async def run() -> None:
+        nonlocal taken
+        stream = station_pcm(listen)
+        try:
+            async with asyncio.timeout(seconds):
+                async for chunk in stream:
+                    taken += len(chunk)
+                    # Hand the loop back between chunks, as a socket write does,
+                    # so the time limit holds even for a stream that never waits.
+                    await asyncio.sleep(0)
+        except TimeoutError:
+            pass
+        finally:
+            await stream.aclose()
+
+    asyncio.run(run())
+    return taken
+
+
+def test_with_no_schedule_the_silence_keeps_to_the_clock() -> None:
+    """Silence costs a host nothing, but a speaker handed an hour of it at once is not live."""
+    started = time.time()
+    listen = listen_to(None, Host({}), clock=lambda: int(time.time() * 1000))
+    taken = take_everything_for(listen, 1.5)
+    waited_ms = int((time.time() - started) * 1000)
+    assert taken // BYTES_PER_MS <= waited_ms + OPENING_MS + NO_SCHEDULE_MS
+
+
+def test_a_step_in_the_wall_clock_leaves_the_pace_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clock set back 20 s (at boot, say) must not hold the stream back 20 s."""
+    monkeypatch.setattr(station_audio, "MAX_AHEAD_MS", 10_000)
+    host = Host({"one": tone(440, 30_000)})
+    schedule = schedule_of(episode("one", 30_000), first_starts_ms=heard_first_ms(0))
+    readings = iter([NOW_MS])
+    listen = Listen(
+        station_id="test_01",
+        lead_ms=LEAD_MS,
+        now_ms=lambda: next(readings, NOW_MS - 20_000),
+        schedule=lambda: schedule,
+        open_episode=host.open,
+        ffmpeg=FFMPEG or "ffmpeg",
+    )
+    assert take_everything_for(listen, 2) // BYTES_PER_MS > 10_000
+
+
+def test_samples_split_across_reads_are_kept_whole(tmp_path: Path) -> None:
+    """A pipe can hand over half a sample: it is kept for the next read, not lost."""
+    pattern = bytes(range(256)) * 3000
+    fake = tmp_path / "ffmpeg"  # writes the pattern in pieces of an odd size
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        "data = bytes(range(256)) * 3000\n"
+        "for at in range(0, len(data), 4001):\n"
+        "    sys.stdout.buffer.write(data[at : at + 4001])\n"
+        "    sys.stdout.buffer.flush()\n"
+        "    time.sleep(0.002)\n"
+    )
+    fake.chmod(0o755)
+    host = Host({})
+    host.paths["one"] = "made-up"
+    schedule = schedule_of(episode("one", 3000), first_starts_ms=heard_first_ms(0))
+    listen = dataclasses.replace(listen_to(schedule, host), ffmpeg=str(fake))
+    pcm = collect(listen, OPENING_MS + 3000)
+    assert pcm[OPENING_MS * BYTES_PER_MS :] == pattern[: 3000 * BYTES_PER_MS]
+
+
+def test_an_ffmpeg_that_cannot_be_started_costs_the_episode_not_the_listen(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(station_audio, "RETRY_MS", 200)
+    host = Host({"one": tone(440, 4000)})
+    schedule = schedule_of(episode("one", 4000), first_starts_ms=heard_first_ms(0))
+    listen = dataclasses.replace(listen_to(schedule, host), ffmpeg=str(tmp_path / "no-ffmpeg"))
+    total = OPENING_MS + 4000 + GAP_MS + 1000
+    pcm = collect(listen, total)
+    assert len(pcm) == total * BYTES_PER_MS
+    assert loudness(part(pcm, 0, total)) == 0
+    assert [name for name, _ in host.asked][: 1 + MAX_RETRIES] == ["one"] * (1 + MAX_RETRIES)
+
+
+def test_bytes_ffmpeg_cannot_read_are_logged_and_not_asked_for_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    host = Host({"one": b"this is not audio\n" * 2000, "two": tone(880, 3000)})
+    schedule = schedule_of(
+        episode("one", 4000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
+    )
+    with caplog.at_level(logging.WARNING, logger=station_audio.__name__):
+        pcm = collect(listen_to(schedule, host), OPENING_MS + 4000 + GAP_MS + 2000)
+    assert "ffmpeg could not read it" in caplog.text
+    assert host.asked == [("one", 0), ("two", 0)]
+    at = OPENING_MS + 4000 + GAP_MS
+    assert pitch(part(pcm, at + 300, at + 1900)) == pytest.approx(880, abs=5)
+
+
+class _CutAt(_RangedFile):
+    """Answers Range, except that an answer which would pass byte cut_at stops there.
+
+    That is a host dropping the connection: the length it promised never comes.
+    """
+
+    cut_at = 0
+    cuts = 0  # answers stopped short so far
+    asked: list[str | None]  # every Range asked for, in order
+
+    def do_GET(self) -> None:
+        asked = self.headers.get("Range")
+        self.asked.append(asked)
+        first = int(asked.removeprefix("bytes=").partition("-")[0]) if asked else 0
+        if not first < self.cut_at < len(self.data):
+            super().do_GET()
+            return
+        self.send_response(206 if asked else 200)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(self.data) - first))
+        if asked:
+            self.send_header(
+                "Content-Range", f"bytes {first}-{len(self.data) - 1}/{len(self.data)}"
+            )
+        self.end_headers()
+        type(self).cuts += 1
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            self.wfile.write(self.data[first : self.cut_at])
+
+
+def test_a_damaged_stretch_of_a_file_at_a_web_address_is_played_past(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    """ffmpeg skips a damaged packet and plays on: that is not a failure to try again."""
+    with contextlib.suppress(pytest.FixtureLookupError):
+        request.getfixturevalue("socket_enabled")
+    made = tmp_path / "one.m4a"
+    command = [
+        FFMPEG or "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100:duration=8",
+        "-c:a", "aac", "-movflags", "+faststart", str(made),
+    ]  # fmt: skip
+    subprocess.run(command, check=True, stdin=subprocess.DEVNULL, timeout=120)  # noqa: S603
+    data = bytearray(made.read_bytes())
+    middle = len(data) // 2
+    data[middle : middle + 400] = bytes(range(200)) * 2  # one damaged stretch, mid-audio
+
+    class File(_RangedFile):
+        pass
+
+    File.data = bytes(data)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), File)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        host = Host({"two": tone(880, 3000)})
+        host.paths["one"] = f"http://127.0.0.1:{server.server_address[1]}/one.m4a"
+        schedule = schedule_of(
+            episode("one", 8000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
+        )
+        pcm = collect(listen_to(schedule, host), OPENING_MS + 8000)
+    finally:
+        server.shutdown()
+    assert [name for name, _ in host.asked] == ["one"]
+    at = OPENING_MS
+    assert loudness(part(pcm, at + 5500, at + 7500)) > 0.05  # played on past the damage
+
+
+def test_a_file_cut_short_at_a_web_address_is_tried_again_from_where_it_stopped(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """ffmpeg ends a download cut short as if the file had ended; the relay says it was cut."""
+    with contextlib.suppress(pytest.FixtureLookupError):
+        request.getfixturevalue("socket_enabled")
+    monkeypatch.setattr(station_audio, "RETRY_MS", 200)
+    command = [
+        FFMPEG or "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100:duration=6",
+        "-f", "wav", "pipe:1",
+    ]  # fmt: skip
+    wav = subprocess.run(  # noqa: S603
+        command, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120
+    ).stdout
+    ranges: list[str | None] = []
+
+    class Cut(_CutAt):
+        data = wav
+        cut_at = len(wav) * 2 // 5  # 40 % in
+        asked = ranges
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cut)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    class Recovers(Host):
+        """The host drops the first download only."""
+
+        async def open(self, ep: Episode, start_ms: int) -> Source:
+            if self.asked:
+                Cut.cut_at = len(wav)
+            source = await super().open(ep, start_ms)
+            # As episode.py's relay does: this try was cut if the host stopped short.
+            before = Cut.cuts
+            return dataclasses.replace(source, cut=lambda: Cut.cuts > before)
+
+    try:
+        host = Recovers({"two": tone(880, 3000)})
+        host.paths["one"] = f"http://127.0.0.1:{server.server_address[1]}/one.wav"
+        schedule = schedule_of(
+            episode("one", 6000), episode("two", 3000), first_starts_ms=heard_first_ms(0)
+        )
+        pcm = collect(listen_to(schedule, host), OPENING_MS + 6000)
+    finally:
+        server.shutdown()
+    tries = [start for name, start in host.asked if name == "one"]
+    assert len(tries) == 2, (tries, ranges)
+    assert tries[0] == 0
+    assert tries[1] == pytest.approx(2400, abs=300)  # where the cut left it, 40 % in
+    at = OPENING_MS
+    assert pitch(part(pcm, at + 300, at + 2000)) == pytest.approx(660, abs=8)
+    assert pitch(part(pcm, at + 3000, at + 5700)) == pytest.approx(660, abs=8)
