@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
@@ -22,7 +22,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.static_radio.api import COUNTS_URL, SCHEDULE_URL, Response
+from custom_components.static_radio.api import COUNTS_STALE_S, COUNTS_URL, SCHEDULE_URL, Response
 
 FIXTURE_NOW = datetime(2026, 11, 11, 18, 0, 0, tzinfo=UTC)
 COUNTS = {"counts": {"nature_01": 12, "news_01": 3, "sleep_01": None}}
@@ -176,6 +176,34 @@ async def test_a_failed_request_keeps_the_last_number(
     state = _state(hass, entry, "nature_01")
     assert state is not None
     assert state.state == "12"
+
+
+async def test_counts_that_stop_coming_are_not_shown_as_live(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    aioclient_mock.get(COUNTS_URL, text=json.dumps(COUNTS))
+    _switch_on(hass, entry, "nature_01")
+    await _set_up(hass, entry)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(COUNTS_URL, exc=TimeoutError())
+    await _pass(hass, freezer, COUNTS_STALE_S + 120)
+    state = _state(hass, entry, "nature_01")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    # Static answers again, and the sensor comes back with the new number.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(COUNTS_URL, text=json.dumps({"counts": {"nature_01": 15}}))
+    await _pass(hass, freezer, 120)
+    state = _state(hass, entry, "nature_01")
+    assert state is not None
+    assert state.state == "15"
 
 
 async def test_a_reload_does_not_ask_again_inside_the_minute(

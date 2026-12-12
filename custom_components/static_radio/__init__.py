@@ -24,10 +24,9 @@ from homeassistant.loader import async_get_integration
 
 from .api import ScheduleClient
 from .const import DOMAIN
-from .coordinator import SCHEMA_ISSUE, StaticCoordinator, session_fetch
+from .coordinator import SCHEMA_ISSUE, StaticCoordinator, check_schedule, session_fetch
 from .dial import async_setup_dials
 from .intents import async_setup_intents
-from .schedule import parse_schedule
 from .stream import async_setup_stream, prepare_openings, streams_after_unload
 from .tune import async_setup_tune
 
@@ -63,8 +62,9 @@ async def _schedule_client(hass: HomeAssistant) -> ScheduleClient:
             # Looked up now, not when api.py was imported, so a test that
             # freezes time also moves this clock.
             clock=time.monotonic,
-            # A file with nothing playable in it never replaces one that has.
-            check=parse_schedule,
+            # A file with nothing playable in it, or one for another broadcast
+            # day, never replaces the copy in hand.
+            check=check_schedule,
         )
         hass.data[DOMAIN] = client
     return client
@@ -94,10 +94,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: StaticConfigEntry) -> b
     """Stop the timers. The schedule client stays, with its memory of the floor."""
     unloaded: bool = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.async_shutdown()
-        # A notice about the schedule's format belongs to a loaded entry. A
-        # reload raises it again from the schedule in hand if it still applies.
-        ir.async_delete_issue(hass, DOMAIN, SCHEMA_ISSUE)
         # Streams that are playing go on through a reload and end after a removal.
         streams_after_unload(hass)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: StaticConfigEntry) -> None:
+    """Take the notice about the schedule's format away with the integration.
+
+    It stays through an unload or a reload, so a notice the listener chose to
+    ignore stays ignored.
+    """
+    ir.async_delete_issue(hass, DOMAIN, SCHEMA_ISSUE)

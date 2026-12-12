@@ -1,6 +1,6 @@
 # Development tooling for the repo. The integration itself is not a Python
 # package: Home Assistant loads it from custom_components/, and its version
-# will live in that folder's manifest.json. The version below exists only
+# lives in that folder's manifest.json. The version below exists only
 # because uv needs a project table; nothing reads it.
 [project]
 name = "static-homeassistant"
@@ -51,6 +51,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# A port of MP3Seek.pm, kept close to it: the numbers are the MPEG header's
+# own, and the frame reader is one long function there too.
+"custom_components/static_radio/mp3seek.py" = ["PLR2004", "PLR0915"]
 "tests/**" = ["S101", "S105", "S106", "PLR2004"]
 # A harness test takes its fixtures as arguments, and some need six.
 "tests/ha/**" = ["S101", "S105", "S106", "PLR2004", "PLR0917"]

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,8 @@ import pytest
 from custom_components.static_radio.schedule import (
     APP_ORDER,
     BULLETIN_CAP_MS,
+    GAIN_MAX_DB,
+    GAIN_MIN_DB,
     GAP_MS,
     WRONG_DAY_MS,
     Schedule,
@@ -180,12 +181,101 @@ def test_unknown_fields_are_ignored() -> None:
     assert parse_schedule(raw).stations[0].episodes[0].duration_ms == 10_000
 
 
-def test_another_schema_version_warns_and_still_parses(caplog: pytest.LogCaptureFixture) -> None:
+def test_another_schema_version_still_parses() -> None:
     raw = _tiny([{"durationInSeconds": 10}], loop=10)
     raw["schema_version"] = 9
-    with caplog.at_level(logging.WARNING):
-        parse_schedule(raw)
-    assert "schema_version" in caplog.text
+    assert parse_schedule(raw).schema_version == 9
+
+
+def _two_stations() -> dict[str, Any]:
+    """Station one_01 with three episodes, and two_01 with one, to break piece by piece."""
+    raw = _tiny(
+        [{"durationInSeconds": 10}, {"durationInSeconds": 20}, {"durationInSeconds": 30}],
+        loop=60,
+    )
+    raw["categories"]["two_01"] = {
+        **copy.deepcopy(raw["categories"]["one_01"]),
+        "id": "two_01",
+        "sort_index": 1,
+        "loop_duration_seconds": 10,
+        "episodes": [{"episodeId": "t0", "audioUrl": "https://example.com/t.mp3",
+                      "durationInSeconds": 10}],
+    }  # fmt: skip
+    return raw
+
+
+def _break(raw: dict[str, Any], path: tuple[str | int, ...], value: object) -> dict[str, Any]:
+    broken = copy.deepcopy(raw)
+    where: Any = broken
+    for key in path[:-1]:
+        where = where[key]
+    where[path[-1]] = value
+    return broken
+
+
+ONE = ("categories", "one_01")
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "episodes_left"),
+    [
+        ((*ONE, "episodes", 1), None, ["e0", "e2"]),
+        ((*ONE, "episodes", 1), "x", ["e0", "e2"]),
+        ((*ONE, "episodes", 1, "durationInSeconds"), "abc", ["e0", "e2"]),
+        ((*ONE, "episodes", 1, "durationInSeconds"), [20], ["e0", "e2"]),
+        ((*ONE, "episodes", 1, "durationInSeconds"), "20", ["e0", "e1", "e2"]),
+        ((*ONE, "episodes", 1, "gainDb"), "loud", ["e0", "e1", "e2"]),
+        ((*ONE, "episodes", 1, "gainDb"), [1], ["e0", "e1", "e2"]),
+        ((*ONE, "sort_index"), "abc", ["e0", "e1", "e2"]),
+        ((*ONE, "loop_duration_seconds"), "abc", None),
+        ((*ONE, "episodes"), {"e0": {}}, None),
+        (ONE, None, None),
+        (ONE, "x", None),
+    ],
+)
+def test_one_odd_field_costs_only_its_own_piece(
+    path: tuple[str | int, ...], value: object, episodes_left: list[str] | None
+) -> None:
+    sched = parse_schedule(_break(_two_stations(), path, value))
+    one = sched.station("one_01")
+    if episodes_left is None:
+        assert one is None
+    else:
+        assert one is not None
+        assert [e.episode_id for e in one.episodes] == episodes_left
+    two = sched.station("two_01")
+    assert two is not None
+    assert [e.episode_id for e in two.episodes] == ["t0"]
+
+
+def test_categories_that_are_not_an_object_leave_nothing_playable() -> None:
+    with pytest.raises(ScheduleError):
+        parse_schedule(_break(_two_stations(), ("categories",), [1, 2]))
+
+
+@pytest.mark.parametrize(
+    ("gain", "applied"),
+    [
+        (-6.5, -6.5),
+        (12.0, 12.0),
+        (40, GAIN_MAX_DB),
+        (-100, GAIN_MIN_DB),
+        (float("inf"), 0.0),  # json.loads reads 1e400 as this
+        (float("-inf"), 0.0),
+        (float("nan"), 0.0),
+        ("-3", -3.0),
+        (None, 0.0),
+    ],
+)
+def test_the_gain_is_a_finite_number_held_to_statics_range(gain: object, applied: float) -> None:
+    sched = parse_schedule(_tiny([{"durationInSeconds": 10, "gainDb": gain}], loop=10))
+    assert sched.stations[0].episodes[0].gain_db == applied
+
+
+def test_a_gain_too_large_for_a_float_is_ignored() -> None:
+    raw = json.loads(json.dumps(_tiny([{"durationInSeconds": 10, "gainDb": 1.0}], loop=10))
+                     .replace('"gainDb": 1.0', '"gainDb": 1e400'))  # fmt: skip
+    assert parse_schedule(raw).stations[0].episodes[0].gain_db == 0.0
 
 
 def test_another_days_schedule_is_not_current(schedule: Schedule) -> None:

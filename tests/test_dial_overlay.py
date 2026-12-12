@@ -3,7 +3,7 @@
 `esphome/static-dial.yaml` changes the stock Voice PE firmware as little as it
 can, so that it stays a small file on top of a 1,900-line one. These tests
 hold it to that: it is pinned to the stock release, it reaches into the stock
-config by four ids only, it boots with stock behaviour, and it keeps Wi-Fi
+config by five ids only, it boots with stock behaviour, and it keeps Wi-Fi
 details out of the repo. The full compile is run by hand with ESPHome (see the
 file's opening comment); it needs the network and minutes, so it is not here.
 """
@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 OVERLAY = REPO / "esphome" / "static-dial.yaml"
 
 STOCK_RELEASE = "26.9.0"
-# The commit the 26.9.0 tag points to (docs/phase0-results.md).
+# The commit the 26.9.0 tag points to (docs/measurements.md).
 STOCK_COMMIT = "2644f4c794271d735d182ca7ebf899ed46164f4e"
 
 
@@ -164,9 +164,9 @@ def test_boots_with_stock_behaviour() -> None:
     switches = {s["id"]: s for s in _load()["switch"]}
     assert switches["static_dial"]["name"] == "Static dial"
     assert switches["static_dial"]["restore_mode"] == "ALWAYS_OFF"
-    reverse = switches["static_dial_hold_to_tune"]
-    assert reverse["restore_mode"] == "RESTORE_DEFAULT_OFF"
-    assert reverse["entity_category"] == "config"
+    hold_to_tune = switches["static_dial_hold_to_tune"]
+    assert hold_to_tune["restore_mode"] == "RESTORE_DEFAULT_OFF"
+    assert hold_to_tune["entity_category"] == "config"
 
 
 def test_switch_off_runs_the_three_stock_dial_scripts() -> None:

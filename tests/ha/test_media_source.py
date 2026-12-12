@@ -1,7 +1,8 @@
 """The media browser: stations by name, and inside each, what is on with its links.
 
 Now-playing never appears without the episode and Support addresses beside
-it, a bulletin never has a Support entry, and nothing can be played yet.
+it, a bulletin never has a Support entry, and what a station plays is the
+speaker's own live stream, never an episode's address.
 """
 
 from __future__ import annotations
@@ -197,7 +198,7 @@ async def test_only_stations_on_the_dial_open(
             await media_source.async_browse_media(hass, f"{ROOT}/{identifier}")
 
 
-async def test_another_days_schedule_lists_no_stations(
+async def test_a_schedule_past_its_day_still_lists_its_stations(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
@@ -205,10 +206,11 @@ async def test_another_days_schedule_lists_no_stations(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     await _set_up(hass, entry, aioclient_mock, schedule_text)
-    freezer.move_to(FIXTURE_NOW + timedelta(hours=31))
+    freezer.move_to(FIXTURE_NOW + timedelta(hours=31))  # Static's next file has not come
 
     root = await media_source.async_browse_media(hass, ROOT)
-    assert root.children == []
+    assert root.children is not None
+    assert len(root.children) == 9
 
 
 async def test_the_browser_is_empty_while_the_integration_is_not_loaded(

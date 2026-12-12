@@ -1,6 +1,6 @@
 """The Configure screen, the station selector it creates, and sending a Support link.
 
-No audio anywhere: choosing a station keeps the choice and plays nothing.
+Speakers are stand-ins that record what they were asked to play; no stream is opened.
 """
 
 from __future__ import annotations
@@ -8,13 +8,14 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import intent
 from pytest_homeassistant_custom_component.common import (
@@ -32,14 +33,21 @@ from custom_components.static_radio.const import (
     CONF_NOTIFY_SERVICE,
     CONF_SPEAKERS,
     DOMAIN,
+    LEAD_MAX_MS,
     TITLE,
 )
 from custom_components.static_radio.intents import INTENT_SEND_SUPPORT_LINK, spoken_link
 from custom_components.static_radio.schedule import Episode, live, parse_schedule
+from custom_components.static_radio.stream import CONF_STREAM_KEYS
+from custom_components.static_radio.tune import SELECTORS_KEY
 
 START = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)  # inside the 2026-11-12 schedule's day
 SPEAKER = "media_player.kitchen_speaker"
 OTHER = "media_player.office_speaker"
+THIRD = "media_player.porch_speaker"
+TRANSLATIONS = (
+    Path(__file__).resolve().parents[2] / "custom_components/static_radio/translations/en.json"
+)
 DIAL = ["News", "Work", "Learn", "Weird", "Nature", "SHEILA B", "Make", "Sleep", "Unite"]
 
 
@@ -59,7 +67,7 @@ def _inside_the_day(freezer: FrozenDateTimeFactory) -> None:
 
 @pytest.fixture(autouse=True)
 def played(hass: HomeAssistant) -> list[ServiceCall]:
-    """Stands in for the speakers: choosing a station now asks one to play."""
+    """Stands in for the speakers: choosing a station asks one to play."""
     calls: list[ServiceCall] = async_mock_service(hass, "media_player", "play_media")
     return calls
 
@@ -112,7 +120,7 @@ async def test_configure_takes_speakers_a_lead_for_each_and_a_phone(
     )
     assert second["type"] is FlowResultType.FORM
     assert second["step_id"] == "leads"
-    # Each speaker starts from the reference player's 1.0 s.
+    # Each speaker starts from the default lead.
     leads_form = second["data_schema"]
     assert leads_form is not None
     defaults = {str(key): key.default() for key in leads_form.schema}
@@ -156,16 +164,24 @@ async def test_only_phones_are_offered_and_a_removed_speaker_loses_its_selector(
         "select", "select_option", {"entity_id": kept, "option": "News"}, blocking=True
     )
 
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": removed, "option": "Sleep"}, blocking=True
+    )
+    assert set(entry.data[CONF_STREAM_KEYS]) == {SPEAKER, OTHER}
+
     first = await hass.config_entries.options.async_init(entry.entry_id)
     form = first["data_schema"]
     assert form is not None
-    offered = form.schema[CONF_NOTIFY_SERVICE].config["options"]
+    offered = [option["value"] for option in form.schema[CONF_NOTIFY_SERVICE].config["options"]]
     assert offered == ["none", "mobile_app_phone"]
 
     second = await hass.config_entries.options.async_configure(
         first["flow_id"], {CONF_SPEAKERS: [SPEAKER], CONF_NOTIFY_SERVICE: "none"}
     )
-    third = await hass.config_entries.options.async_configure(second["flow_id"], {SPEAKER: 1000})
+    # The speaker's field is its name, here the one its id gives.
+    third = await hass.config_entries.options.async_configure(
+        second["flow_id"], {"kitchen speaker": 1000}
+    )
     await hass.config_entries.options.async_configure(third["flow_id"], {})
     await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -175,6 +191,69 @@ async def test_only_phones_are_offered_and_a_removed_speaker_loses_its_selector(
     still = hass.states.get(kept)
     assert still is not None
     assert still.state == "News"  # the speaker that stayed kept its station
+    # The speaker taken off the list loses its stream key, so its address stops playing.
+    assert set(entry.data[CONF_STREAM_KEYS]) == {SPEAKER}
+
+
+async def test_each_speaker_and_phone_is_shown_by_its_name(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+) -> None:
+    async_mock_service(hass, "notify", "mobile_app_pixel_7")
+    MockConfigEntry(
+        domain="mobile_app", title="Pixel 7", data={"device_name": "Pixel 7"}
+    ).add_to_hass(hass)
+    hass.states.async_set(SPEAKER, "idle", {"friendly_name": "Kitchen speaker"})
+    hass.states.async_set(OTHER, "idle", {"friendly_name": "Speaker"})
+    hass.states.async_set(THIRD, "idle", {"friendly_name": "Speaker"})
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER], CONF_LEADS_MS: {SPEAKER: 900}})
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+
+    first = await hass.config_entries.options.async_init(entry.entry_id)
+    form = first["data_schema"]
+    assert form is not None
+    assert form.schema[CONF_NOTIFY_SERVICE].config["options"] == [
+        {"value": "none", "label": "none"},  # labeled "No phone" by its translation
+        {"value": "mobile_app_pixel_7", "label": "Pixel 7"},
+    ]
+
+    second = await hass.config_entries.options.async_configure(
+        first["flow_id"], {CONF_SPEAKERS: [SPEAKER, OTHER, THIRD], CONF_NOTIFY_SERVICE: "none"}
+    )
+    # A field with no translation is labeled by its key, so the key is the speaker's name.
+    leads_form = second["data_schema"]
+    assert leads_form is not None
+    assert {str(key): key.default() for key in leads_form.schema} == {
+        "Kitchen speaker": 900,
+        f"Speaker ({OTHER})": 1300,
+        f"Speaker ({THIRD})": 1300,
+    }
+    assert second["description_placeholders"] == {"default_ms": "1300"}
+    third = await hass.config_entries.options.async_configure(
+        second["flow_id"],
+        {"Kitchen speaker": 1200, f"Speaker ({OTHER})": 850, f"Speaker ({THIRD})": 700},
+    )
+    dials_form = third["data_schema"]
+    assert dials_form is not None
+    assert [str(key) for key in dials_form.schema] == [
+        "Kitchen speaker",
+        f"Speaker ({OTHER})",
+        f"Speaker ({THIRD})",
+    ]
+    await hass.config_entries.options.async_configure(
+        third["flow_id"], {f"Speaker ({OTHER})": "event.office_button_press"}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[CONF_LEADS_MS] == {SPEAKER: 1200, OTHER: 850, THIRD: 700}
+    assert entry.options[CONF_DIALS] == {OTHER: "event.office_button_press"}
+
+
+def test_the_lead_form_names_the_default_it_starts_from() -> None:
+    strings = json.loads(TRANSLATIONS.read_text(encoding="utf-8"))
+    leads = strings["options"]["step"]["leads"]["description"]
+    assert "{default_ms} is a good start" in leads
+    assert not any(str(n) in leads for n in range(100, LEAD_MAX_MS + 1, 50))
 
 
 async def test_configure_with_no_speakers_and_no_phone_saves_nothing_to_tune(
@@ -260,13 +339,42 @@ async def test_a_name_that_is_not_statics_is_refused(
     await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
     entity_id = _select_id(hass, entry, SPEAKER)
 
-    with pytest.raises(Exception, match="not"):
+    # Home Assistant itself refuses an option the selector does not list.
+    with pytest.raises(ServiceValidationError, match="Jazz"):
         await hass.services.async_call(
             "select", "select_option", {"entity_id": entity_id, "option": "Jazz"}, blocking=True
         )
+    # The selector refuses one too, for a station that leaves the dial between
+    # the listing and the choice.
+    with pytest.raises(ValueError, match="Jazz is not a Static station"):
+        await hass.data[SELECTORS_KEY][SPEAKER].async_select_option("Jazz")
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "unknown"
+
+
+async def test_a_selector_is_named_for_its_speaker_before_the_speaker_has_loaded(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+) -> None:
+    # At startup a speaker's own integration can load after this one: it is
+    # in the entity registry, and has no state yet.
+    er.async_get(hass).async_get_or_create(
+        "media_player",
+        "music_assistant",
+        "ma-1",
+        suggested_object_id="kitchen_speaker",
+        original_name="Kitchen speaker",
+    )
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER]})
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text_with_links)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(_select_id(hass, entry, SPEAKER))
+    assert state is not None
+    assert state.name == f"{TITLE} Kitchen speaker station"
 
 
 async def test_the_last_station_is_remembered_across_a_restart(

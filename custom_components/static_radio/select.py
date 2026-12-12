@@ -9,9 +9,13 @@ Choosing a station here tunes the speaker to it: the stream is started
 other way of tuning (tune.py) goes through the same selector, so the
 dashboard always shows what the speaker was last asked to play.
 
-Each selector also keeps watch on its speaker (resume.py): one that drops off
-the network while playing Static is tuned again when it returns. The
-"playing_static" attribute says whether the speaker is, as far as can be told.
+Each selector also attaches to its speaker's watch (resume.py): one that
+drops off the network while playing Static is tuned again when it returns.
+The "playing_static" attribute says whether the speaker is, as far as can be
+told.
+
+A speaker taken off the Configure screen loses its selector, its watch and
+the key in its stream address (stream.py), so that address no longer opens.
 """
 
 from __future__ import annotations
@@ -28,9 +32,10 @@ from .const import CONF_SPEAKERS
 from .coordinator import StaticCoordinator
 from .device import service_device
 from .play import async_play
-from .resume import OnAir
+from .resume import OnAir, forget_after_unload, forget_others, on_air_for
 from .schedule import Station
-from .tune import SELECTORS_KEY, selector_unique_id
+from .stream import CONF_STREAM_KEYS
+from .tune import SELECTORS_KEY, selector_unique_id, speaker_name
 from .tuner import find_station
 
 
@@ -43,11 +48,16 @@ async def async_setup_entry(
     speakers: list[str] = entry.options.get(CONF_SPEAKERS, [])
     wanted = {_unique_id(entry, speaker) for speaker in speakers}
     registry = er.async_get(hass)
+    dropped: set[str] = set()
     for known in er.async_entries_for_config_entry(registry, entry.entry_id):
         if known.domain == "select" and known.unique_id not in wanted:
             registry.async_remove(known.entity_id)
+            dropped.add(known.unique_id.removeprefix(f"{entry.entry_id}_").removesuffix("_station"))
+    _retire_keys(hass, entry, dropped)
+    forget_others(hass, speakers)
+    entry.async_on_unload(lambda: forget_after_unload(hass))
     async_add_entities(
-        StationSelect(entry.runtime_data, entry, speaker, _speaker_name(hass, speaker))
+        StationSelect(entry.runtime_data, entry, speaker, speaker_name(hass, speaker))
         for speaker in speakers
     )
 
@@ -56,10 +66,12 @@ def _unique_id(entry: StaticConfigEntry, speaker: str) -> str:
     return selector_unique_id(entry.entry_id, speaker)
 
 
-def _speaker_name(hass: HomeAssistant, entity_id: str) -> str:
-    """What the speaker is called in Home Assistant, or its id if it is not loaded."""
-    state = hass.states.get(entity_id)
-    return state.name if state is not None else entity_id
+def _retire_keys(hass: HomeAssistant, entry: StaticConfigEntry, speakers: set[str]) -> None:
+    """Forget the stream keys of speakers taken off the list, so their addresses stop opening."""
+    keys: dict[str, str] = entry.data.get(CONF_STREAM_KEYS, {})
+    if speakers & keys.keys():
+        kept = {speaker: key for speaker, key in keys.items() if speaker not in speakers}
+        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_STREAM_KEYS: kept})
 
 
 class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreEntity):
@@ -91,7 +103,8 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         if last is not None and last.state in self.options:
             self._attr_current_option = last.state
         self.hass.data.setdefault(SELECTORS_KEY, {})[self.speaker] = self
-        self._on_air = OnAir(self.hass, self.speaker, self._tune_again, self.async_write_ha_state)
+        self._on_air = on_air_for(self.hass, self.speaker)
+        self._on_air.attach(self._tune_again, self.async_write_ha_state)
 
     async def _tune_again(self) -> None:
         """Back on the station it was on, quietly, after the speaker dropped off."""
@@ -101,7 +114,7 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
 
     async def async_will_remove_from_hass(self) -> None:
         if self._on_air is not None:
-            self._on_air.stop()
+            self._on_air.detach(self.async_write_ha_state)
         selectors = self.hass.data.get(SELECTORS_KEY, {})
         if selectors.get(self.speaker) is self:
             del selectors[self.speaker]
@@ -117,6 +130,9 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
 
     async def async_tune(self, station: Station, *, say: bool) -> None:
         """Start the station on the speaker, then keep it as the choice."""
+        if self._on_air is not None:
+            # A player can report idle for a moment while it changes streams.
+            self._on_air.starting()
         await async_play(self.hass, self._entry, self.speaker, station, say=say)
         self.note(station)
 

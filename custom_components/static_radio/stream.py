@@ -23,6 +23,8 @@ What this file is careful about:
   reconnect, and reconnecting lands on live.
 - The "icy-name" header carries the station's name. Music Assistant reads it
   as the sign of a radio station, which is what stops it offering to seek.
+- Every open stream ends when Home Assistant stops. Left to run, each would
+  hold the shutdown up while the web server waited for it.
 
 Nothing is written to disk: samples go from ffmpeg's pipe to the socket.
 """
@@ -38,7 +40,8 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from aiohttp import web
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import network
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
@@ -74,8 +77,9 @@ QUIET = "quiet"  # the query word that leaves the spoken opening out
 UNLOADED_FOR_S = 30  # how long with no entry loaded before open streams are ended
 
 _READ_BYTES = 16 * 1024
-# The widest own network that still counts as "the home network", by address family.
-_NARROWEST = {4: 16, 6: 48}
+# The shortest prefix (the widest own network) that still counts as "the home
+# network", by address family.
+_MIN_PREFIX_LEN = {4: 16, 6: 48}
 _VIEW_KEY = f"{DOMAIN}.stream_view"
 
 
@@ -107,10 +111,11 @@ async def _own_networks(hass: HomeAssistant) -> list[_Network]:
     """
     if "network" not in hass.config.components:
         return []
-    from homeassistant.components import network  # noqa: PLC0415
+    # Imported here, and under another name: `network` in this file is the helper.
+    from homeassistant.components import network as network_component  # noqa: PLC0415
 
     found: list[_Network] = []
-    for adapter in await network.async_get_adapters(hass):
+    for adapter in await network_component.async_get_adapters(hass):
         if not adapter["enabled"]:
             continue
         for address in (*adapter["ipv4"], *adapter["ipv6"]):
@@ -140,10 +145,16 @@ def _from_home(request: web.Request, own: list[_Network] | None = None) -> bool:
     # A network as wide as "everything" is a default route, not a neighborhood.
     return any(
         address.version == net.version
-        and net.prefixlen >= _NARROWEST[net.version]
+        and net.prefixlen >= _MIN_PREFIX_LEN[net.version]
         and address in net
         for net in own or ()
     )
+
+
+def _icy_name(name: str) -> str:
+    """The icy-name header for a station: printable ASCII only, as a header must be."""
+    shown = "".join(c for c in f"Static {name}" if c.isprintable())
+    return shown.encode("ascii", "replace").decode("ascii")
 
 
 def _ffmpeg_binary(hass: HomeAssistant) -> str:
@@ -220,8 +231,12 @@ class StationStreamView(HomeAssistantView):
         and the streams play on. A removal or a switch-off does not, and a
         speaker must not go on being served by an integration that is gone.
         """
-        if self._entry() is not None:
-            return
+        if self._entry() is None:
+            self.end_all()
+
+    @callback
+    def end_all(self, _event: Event | None = None) -> None:
+        """End every open stream: the integration has gone, or Home Assistant is stopping."""
         for task in list(self._serving.values()):
             task.cancel()
 
@@ -279,7 +294,7 @@ class StationStreamView(HomeAssistantView):
             headers={
                 "Content-Type": "audio/flac",
                 "Cache-Control": "no-store",
-                "icy-name": f"Static {name}".encode("ascii", "replace").decode("ascii"),
+                "icy-name": _icy_name(name),
             }
         )
         await response.prepare(request)
@@ -355,6 +370,7 @@ async def async_setup_stream(hass: HomeAssistant) -> None:
     integration = await async_get_integration(hass, DOMAIN)
     view = StationStreamView(hass, str(integration.version))
     hass.data[_VIEW_KEY] = view
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, view.end_all)
     hass.http.register_view(view)
     hass.http.register_view(EpisodeRelayView(hass, str(integration.version)))
 
@@ -363,6 +379,6 @@ async def async_setup_stream(hass: HomeAssistant) -> None:
 def streams_after_unload(hass: HomeAssistant) -> None:
     """The entry has unloaded: look again shortly, and end the streams if it stayed that way."""
     view: StationStreamView | None = hass.data.get(_VIEW_KEY)
-    # With Home Assistant stopping, every connection is about to end anyway.
+    # With Home Assistant stopping, end_all ends every connection anyway.
     if view is not None and view.serving and not hass.is_stopping:
         async_call_later(hass, UNLOADED_FOR_S, view.end_if_unloaded)

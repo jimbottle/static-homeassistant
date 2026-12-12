@@ -14,7 +14,11 @@ Which station:
   the dial for a speaker that has never been tuned.
 
 Which speaker, when none is named: the only one set up; else the one that is
-the device spoken to; else the one in the same room as it.
+the device spoken to; else the one in the same room as it (the room Home
+Assistant gives a voice request, else the device's). A voice request about
+what is already playing (next, previous, and the questions) then takes the
+one speaker that is on Static now. One that starts sound does not: a wrong
+guess would play in another room.
 
 When a request cannot be met, TuneError carries the one sentence to say.
 """
@@ -29,10 +33,12 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import intent
 
 from .const import CONF_SPEAKERS, DOMAIN
+from .resume import is_on_air
 from .schedule import Station
-from .tuner import find_station, stations_reply, step
+from .tuner import NO_STATIONS, find_station, stations_reply, step
 
 if TYPE_CHECKING:
     from . import StaticConfigEntry
@@ -48,13 +54,19 @@ SELECTORS_KEY = f"{DOMAIN}.selectors"  # speaker entity id -> its station select
 NOT_SET_UP = "Static Radio is not set up."
 NO_SPEAKER = "No speaker is set up to play Static."
 WHICH_SPEAKER = "More than one speaker can play Static, so say which one."
-NO_STATIONS = "Static has no stations on the dial right now."
+CANNOT_TELL = (
+    "I cannot tell which speaker you mean, so give this voice device and its speaker "
+    "the same area in Home Assistant."
+)
+STATION_OR_STEP = "Give a station or a step, not both."
+
+_AREA_SLOT = "preferred_area_id"  # the room Home Assistant gives a voice request
 
 _TUNE_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_SPEAKER): cv.entity_id,
-        vol.Exclusive(ATTR_STATION, "which"): cv.string,
-        vol.Exclusive(ATTR_STEP, "which"): vol.All(vol.Coerce(int), vol.Range(min=-20, max=20)),
+        vol.Optional(ATTR_STATION): cv.string,
+        vol.Optional(ATTR_STEP): vol.All(vol.Coerce(int), vol.Range(min=-20, max=20)),
     }
 )
 
@@ -82,10 +94,33 @@ def _area(hass: HomeAssistant, entity_id: str) -> str | None:
     return device.area_id if device is not None else None
 
 
-def speaker_for(hass: HomeAssistant, device_id: str | None = None) -> str:
+def speaker_name(hass: HomeAssistant, entity_id: str) -> str:
+    """What a speaker is called in Home Assistant, or its id if that is not known.
+
+    The entity registry knows the name before the speaker's own integration
+    has loaded, which at startup can be after this one.
+    """
+    state = hass.states.get(entity_id)
+    if state is not None:
+        return state.name
+    known = er.async_get(hass).async_get(entity_id)
+    return (er.async_get_full_entity_name(hass, known) if known is not None else "") or entity_id
+
+
+def speaker_for(
+    hass: HomeAssistant,
+    device_id: str | None = None,
+    area_id: str | None = None,
+    *,
+    on_static: bool = False,
+    refusal: str = WHICH_SPEAKER,
+) -> str:
     """The speaker a request with no speaker named is about.
 
-    device_id is the device that was spoken to, when there was one.
+    device_id is the device that was spoken to and area_id the room it is in,
+    when they are known. on_static: the request is about what is already
+    playing, so the one speaker on Static now may be taken. refusal is the
+    sentence to say when none of that settles it.
     """
     speakers: list[str] = list(loaded_entry(hass).options.get(CONF_SPEAKERS, []))
     if not speakers:
@@ -98,11 +133,27 @@ def speaker_for(hass: HomeAssistant, device_id: str | None = None) -> str:
         own = [s for s in speakers if (e := entities.async_get(s)) and e.device_id == device.id]
         if len(own) == 1:
             return own[0]
-        if device.area_id:
-            near = [s for s in speakers if _area(hass, s) == device.area_id]
-            if len(near) == 1:
-                return near[0]
-    raise TuneError(WHICH_SPEAKER)
+    room = area_id or (device.area_id if device is not None else None)
+    near = [s for s in speakers if _area(hass, s) == room] if room else []
+    if len(near) == 1:
+        return near[0]
+    if on_static:
+        on = [s for s in near or speakers if is_on_air(hass, s)]
+        if len(on) == 1:
+            return on[0]
+    raise TuneError(refusal)
+
+
+def speaker_spoken_to(intent_obj: intent.Intent, *, on_static: bool) -> str:
+    """The speaker a voice request is about, by the rules at the top of this file."""
+    area = intent_obj.slots.get(_AREA_SLOT, {}).get("value")
+    return speaker_for(
+        intent_obj.hass,
+        intent_obj.device_id,
+        str(area) if area else None,
+        on_static=on_static,
+        refusal=CANNOT_TELL,
+    )
 
 
 def selector_unique_id(entry_id: str, speaker: str) -> str:
@@ -111,10 +162,24 @@ def selector_unique_id(entry_id: str, speaker: str) -> str:
 
 
 def selector_for(hass: HomeAssistant, speaker: str) -> StationSelect:
+    """The station selector of a speaker, which every tune goes through."""
     selectors: dict[str, StationSelect] = hass.data.get(SELECTORS_KEY, {})
-    if speaker not in selectors:
-        raise TuneError(NO_SPEAKER)
-    return selectors[speaker]
+    if speaker in selectors:
+        return selectors[speaker]
+    entry = loaded_entry(hass)
+    name = speaker_name(hass, speaker)
+    if speaker not in entry.options.get(CONF_SPEAKERS, []):
+        raise TuneError(
+            f"{name} is not one of the speakers chosen on Static Radio's Configure screen."
+        )
+    registry = er.async_get(hass)
+    found = registry.async_get_entity_id(
+        "select", DOMAIN, selector_unique_id(entry.entry_id, speaker)
+    )
+    known = registry.async_get(found) if found is not None else None
+    if known is not None and known.disabled:
+        raise TuneError(f"{name} cannot be tuned while its station selector is disabled.")
+    raise TuneError(f"{name} is not ready to play Static yet.")
 
 
 def tuned_station(hass: HomeAssistant, speaker: str) -> Station | None:
@@ -159,6 +224,8 @@ def async_setup_tune(hass: HomeAssistant) -> None:
     """Register the static_radio.tune action, once for the life of Home Assistant."""
 
     async def tune(call: ServiceCall) -> None:
+        if ATTR_STATION in call.data and ATTR_STEP in call.data:
+            raise ServiceValidationError(STATION_OR_STEP)
         try:
             speaker = call.data.get(ATTR_SPEAKER) or speaker_for(hass)
             await async_tune(
