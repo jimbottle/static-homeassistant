@@ -1,6 +1,6 @@
-"""Serve the click track the way the real station stream will be served.
+"""Serve the click track as an endless live stream, for timing a speaker.
 
-Throwaway measurement code for the Phase 0 spike. Nothing here is reused in
+Measurement code for timing a speaker's start delay. Nothing here is used by
 the integration, and nothing of Static's is in it.
 
 Each connection gets an endless FLAC stream that:
@@ -137,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     global LOG_FILE  # noqa: PLW0603
-    parser = argparse.ArgumentParser(description="Click-track server for the Phase 0 spike")
+    parser = argparse.ArgumentParser(description="Click-track server for measuring a speaker's start delay")
     parser.add_argument("--host", required=True, help="address to listen on; there is no default")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--log", type=Path, default=Path(__file__).parent.parent / "out" / "connections.jsonl")

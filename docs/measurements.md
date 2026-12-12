@@ -1,8 +1,9 @@
-# Phase 0 results
+# Measurements behind the design
 
-What was checked before any code that plays audio was written, with the date,
-the versions and the source of each fact. Numbers and sources only: no
-recordings, no transcripts and nothing that identifies a house.
+What was measured, or read from upstream source, while the integration was
+designed, with the date, the versions and the source of each fact. Numbers
+and sources only: no recordings, no transcripts and nothing that identifies a
+home.
 
 Versions this build is checked against: Home Assistant Core 2026.7.2, Voice
 Preview Edition firmware 26.9.0, Music Assistant 2.10.8.
@@ -30,8 +31,8 @@ and `Accept-Language: en`. Nothing was played, converted or kept.
   this project's User-Agent. None refused the range or the User-Agent.
 - Seven of nine pass through at least one redirect, two through two. The
   request always goes to `audioUrl`, never to where it redirects.
-- Two stations were on MP4 audio at the time, not one: SHEILA B and an
-  episode on Unite. MP4 handling is not a single-station special case.
+- Two stations were on MP4 audio at the time: SHEILA B and an episode on
+  Unite. MP4 handling is not a single-station special case.
 - This is one episode per station on one evening. A host that refuses ranges
   can still turn up; the guide's rule for that case (start from the top)
   stays in the design.
@@ -41,11 +42,11 @@ and `Accept-Language: en`. Nothing was played, converted or kept.
 Read from the copy saved in `tests/fixtures/`.
 
 - `schema_version` 8, nine stations, 4 to 51 episodes per loop.
-- No episode carried `supportUrl`. The guide added the field on 2026-11-11
-  "from the next schedule build on", so until that build arrives the Support
-  link comes from the guide's fallback: the first channel-level
-  `podcast:funding` tag in the show's feed, each feed fetched at most once a
-  day.
+- No episode carried `supportUrl` yet: the guide added the field on
+  2026-11-11 "from the next schedule build on". When no episode in a schedule
+  has one, the Support link comes from the guide's fallback, the first
+  channel-level `podcast:funding` tag in the show's feed, each feed fetched at
+  most once a day.
 - Seven stations carry bulletins; SHEILA B and Sleep had none.
 
 ## Timeline and seek parity. Measured 2026-11-11
@@ -73,11 +74,9 @@ the same component source.
 
 So: compile the overlay with ESPHome 2026.6.0 and pin `voice_kit` to the tag's
 commit. As of this check `dev` has not changed the component since, but an
-unpinned build stops matching the day it does. An earlier validation of the
-overlay ran on ESPHome 2026.9.1; it showed the overlay is well-formed, not
-that it builds what the device runs.
+unpinned build stops matching the day it does.
 
-## The click-track kit. Self-check 2026-11-11
+## The click-track rig: self-check, 2026-11-11
 
 `spikes/click_track/`, served and fetched on one machine: offset read back
 -0.010 s; 7,276 s of stream taken in a 3 s connection (not paced); duration
@@ -85,10 +84,10 @@ reported as N/A.
 
 ## Start delay on the speaker. Measured 2026-11-13 and 2026-11-14
 
-The spike: a click track served from the dev machine, with a click on every
-wall-clock second and a longer beep every tenth, recorded by the dev machine's
+The method: a click track served from one computer, with a click on every
+wall-clock second and a longer beep every tenth, recorded by that computer's
 microphone near the speaker. One clock times both. The bar was 18 of 20 tunes
-within 1 s of the arm's usual delay, none worse than 2 s, and a two-hour run
+within 1 s of that delivery's usual delay, none worse than 2 s, and a two-hour run
 within 1 s.
 
 | Delivery | Tunes heard | Delay range | Usual delay | Furthest from usual |
@@ -108,23 +107,23 @@ within 1 s.
   an hour later at the last volume it had been given. Its own log and Home
   Assistant's show the disconnect and the restart. The speaker can vanish and
   come back; the integration now re-tunes it when it does.
-- Before the runs counted, a checked rehearsal with someone at the speaker
-  found two faults in the measuring itself, not the speaker: the recording
-  dropped about one audio packet in ten, and loud room noise hid clicks.
-  Both were fixed, and on every step of the rehearsal what the recording
-  reported matched what was heard.
+- Before the runs counted, a rehearsal with someone at the speaker found
+  two faults in the measuring itself, not the speaker: the recording dropped
+  about one audio packet in ten, and loud room noise hid clicks. Both were
+  fixed, and on every step of the rehearsal what the recording reported
+  matched what was heard.
 
 The integration's default lead is 1300 ms, from delivery A.
 
-## From the research pass of 2026-11-11, not re-checked here
+## Read from upstream source, 2026-11-11 to 2026-11-14
 
-These came from reading upstream source at the tags above before this repo
-had code. They are recorded so each can be re-checked before it is relied on.
+Read from upstream source at the versions above. Each should be re-checked
+before it is relied on.
 
 | Claim | Source to re-check |
 | --- | --- |
 | Music Assistant plays a plain URL through its builtin provider and treats a stream with no duration as radio, not seekable | `music_assistant/providers/builtin/__init__.py` at 2.10.8, `get_stream_details` |
-| ~~It starts a radio stream once 3 s are buffered, and reads at up to 1.03 times playback speed after a 3 s burst~~ Corrected on re-reading 2.10.8: a radio stream is "realtime" and starts once 1 s is buffered (2 s with dynamic normalization, the radio default); the 15 s rolling buffer is right; the 1.03 pacing applies only to players served over HTTP, not to Sendspin speakers | `audio_buffer.py` (`is_realtime`, ready threshold), `constants.py` (`RADIO_BUFFER_SIZE`, `_PACING`) |
+| Music Assistant treats a radio stream as "realtime" and starts it once 1 s is buffered (2 s with dynamic normalization, the radio default); the rolling buffer is 15 s; the 1.03 pacing applies only to players served over HTTP, not to Sendspin speakers | `audio_buffer.py` (`is_realtime`, ready threshold), `constants.py` (`RADIO_BUFFER_SIZE`, `_PACING`) |
 | A plain URL handed to `music_assistant.play_media` loses its `media_type`; the builtin provider calls it radio when the stream has an `icy-name` header or no duration, probes it once with ffprobe and keeps that answer 30 days per URL | Home Assistant `music_assistant/media_player.py`; Music Assistant `providers/builtin/__init__.py`, `helpers/tags.py` (checked 2026-11-14) |
 | Its Sendspin player has no pause, so a pause becomes a stop, and resuming a radio item reopens the URL | `providers/sendspin/player.py`, `controllers/players/controller.py`, `controllers/player_queues/controller.py` |
 | It has no audio cache on disk | `constants.py`: `allow_audio_cache` is read nowhere |

@@ -27,7 +27,7 @@ Settings → Devices & services → Static Radio (unofficial) → **Configure**.
 | 5 | Choose the phone a Support link is sent to, or none. | With a show on air that has a Support link, "send me the Static support link" puts a notification on that phone. | Not yet verified. On 2026-11-19 no show with a link was on air; the "has no Support link" reply was heard |
 | 6 | Leave "Say the station's name when tuning" on, or switch it off. | Tuning from the selector opens with the station's name, spoken. Tuning by voice does not repeat it. | Verified 2026-11-19 |
 | 7 | Set each speaker's lead. Keep 1300 ms for a Voice Preview Edition through Music Assistant. | The speaker is within about a second of Static's web player on the same station. | Verified 2026-11-18: 1.07 s behind the timeline (median of 9 stations); the web player was 0.90 s behind |
-| 8 | Optional: give a speaker its "Button press" entity, to tune with its volume dial. | A double press of the button, then one click of the dial, moves one station along and says its name; the volume ends where it began. Ten seconds later the dial is volume again. | Saved and loaded: verified 2026-11-19. Browsing one click at a time, each name said and the station stopped on loaded: verified 2026-11-20. A fast turn, and a turn on from the last station round to the first: not yet verified on stock firmware (the second was verified with the custom firmware, 2026-11-20) |
+| 8 | Optional: give a speaker its "Button press" entity, to tune with its volume dial. | A double press of the button, then one click of the dial, moves one station along and says its name; the volume ends where it began. Eight seconds after the last click the dial is the volume dial again. | Saved and loaded: verified 2026-11-19. Browsing one click at a time, each name said and the station stopped on loaded: verified 2026-11-20. A fast turn, and a turn on from the last station round to the first: not yet verified on stock firmware (the second was verified with the custom firmware, 2026-11-20) |
 
 ## Voice
 
@@ -63,8 +63,11 @@ changes, what you give up, and how to go back.
   mean, and no sentence names a speaker. It takes the speaker that is the
   same device as the one spoken to, then the only speaker in the same area.
   A Music Assistant player can be a separate device from the microphone, so
-  give the two the same area, or the reply is "More than one speaker can play
-  Static, so say which one." Tests only: the reference install has one speaker.
+  give the two the same area, or the reply is "I cannot tell which speaker you
+  mean, so give this voice device and its speaker the same area in Home
+  Assistant." Tests only: the reference install has one speaker.
+- The sentence file in `custom_sentences/` is a copy: it does not change when
+  the integration is updated, so copy it again after each update (step 9).
 - Tuning by the dial starts from the station the speaker is on. The dial is a
   circle, as Static's own is: on from the last station is the first.
 - A show's Support link exists only for some shows. On 2026-11-19 ten of the

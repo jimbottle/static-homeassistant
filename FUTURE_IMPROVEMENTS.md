@@ -1,7 +1,7 @@
 # Future improvements
 
 What the first release leaves out, and why. Each of these is a choice, not
-something forgotten. None is built without the owner saying so first.
+something forgotten. Please open an issue before starting on one.
 
 ## Synchronized multi-room groups
 
@@ -15,15 +15,14 @@ than per speaker, and has not been measured on any pair of speakers.
 
 The voice sentences and every spoken reply are English. Another language needs
 its own sentence file, written so that it captures nothing a home already says
-(the rules at the top of `sentences/en.yaml`), and its own replies. Static's
-station names stay as Static writes them in any language.
+(the rules at the top of `custom_components/static_radio/sentences/en.yaml`),
+and its own replies. Static's station names stay as Static writes them in any
+language.
 
 ## The default HACS store
 
 The first release installs as a HACS custom repository. The default store asks
-for a track record of releases and use first, and Static agreed to an
-unofficial build on conditions that a wider listing should be checked against
-with them before it happens.
+for a track record of releases and use first.
 
 ## A Music Assistant provider
 
