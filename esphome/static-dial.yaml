@@ -1,6 +1,6 @@
 # Static Radio dial for the Home Assistant Voice Preview Edition (unofficial).
 #
-# An ESPHome overlay on the stock Voice PE firmware, release 26.9.0, that lets
+# An ESPHome overlay on the stock Voice PE firmware, beta release 26.11.0, that lets
 # the dial tune Static Radio stations. It is opt-in custom firmware: the
 # integration works without it, through voice, the dashboard and the button.
 #
@@ -21,14 +21,19 @@
 #
 # The stock config is pulled from the tag, and its unpinned voice_kit
 # component is pinned to the commit that tag points to. Build it with the
-# ESPHome release that built 26.9.0:
-#   uvx esphome==2026.6.0 compile esphome/static-dial.yaml
+# ESPHome release that built 26.11.0 (its build.yml):
+#   uvx esphome==2026.11.0b4 compile esphome/static-dial.yaml
+# 26.11.0 is the beta that streams the wake word's audio to Home Assistant for
+# a second opinion (Home Assistant 2026.12, Labs > Next-generation voice;
+# home-assistant-voice-pe#653). 26.9.0 is the last stable base: to go back,
+# set both refs below to 26.9.0 / 2644f4c794271d735d182ca7ebf899ed46164f4e and
+# build with esphome==2026.6.0.
 # Wi-Fi comes from esphome/secrets.yaml (see secrets.example.yaml), which is
 # never committed. Credit and stations: https://staticradio.app
 packages:
   voice_pe:
     url: https://github.com/esphome/home-assistant-voice-pe
-    ref: 26.9.0
+    ref: 26.11.0
     files: [home-assistant-voice.yaml]
 
 external_components:
@@ -36,7 +41,7 @@ external_components:
   - source:
       type: git
       url: https://github.com/esphome/home-assistant-voice-pe
-      ref: 2644f4c794271d735d182ca7ebf899ed46164f4e
+      ref: c16a4d010f39b06e6b14ef9aea85e2f5f280e20a
     components: [voice_kit]
 
 wifi:
