@@ -9,6 +9,8 @@ volume the way the device would report it.
 from __future__ import annotations
 
 import asyncio
+import copy
+import json
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -16,6 +18,7 @@ from unittest.mock import patch
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import Context, HomeAssistant, ServiceCall, State
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
@@ -39,7 +42,7 @@ from custom_components.static_radio.dial import (
     volume_player_for,
 )
 
-START = datetime(2026, 11, 12, 18, 0, 0, tzinfo=UTC)
+START = datetime(2026, 11, 11, 18, 0, 0, tzinfo=UTC)  # inside the saved schedule's day
 SPEAKER = "media_player.kitchen_speaker"  # the player that is tuned
 OWN = "media_player.kitchen_puck_media_player"  # the device's own player
 BUTTON = "event.kitchen_puck_button_press"
@@ -557,6 +560,132 @@ async def test_the_volume_kept_does_not_follow_drift_or_the_end_of_the_range(
     assert _stations(played)[1:] == ["unite_01.flac"]
 
 
+async def test_a_volume_put_back_unseen_is_put_back_again_when_the_dial_is_volume_again(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+) -> None:
+    asked: list[float] = []
+
+    async def volume_set(call: ServiceCall) -> None:
+        asked.append(call.data["volume_level"])
+        if len(asked) > 1:  # the first lands with the next click, in one report
+            hass.states.async_set(OWN, "idle", {"volume_level": call.data["volume_level"]})
+
+    hass.services.async_register("media_player", "volume_set", volume_set)
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await _press(hass, freezer, "double_press")
+
+    await _turn(hass, 0.30)  # one click; the volume is asked back to 0.25
+    # The device puts it back and takes one more click, and reports 0.30 once:
+    # Home Assistant has 0.30 already, so it sees no change.
+    await _turn(hass, 0.30)
+    await _rest(hass, freezer, REST_S)
+    assert asked == [HOME]
+
+    await _rest(hass, freezer, ARMED_S)
+    assert asked == [HOME, HOME]
+    assert _volume(hass) == HOME
+
+
+async def test_a_station_chosen_another_way_mid_turn_is_where_the_next_click_starts(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)  # on one, to Learn
+    await _rest(hass, freezer, REST_S)
+    assert _stations(played)[1:] == ["learn_01.flac"]
+
+    # Unite, picked on the dashboard while the dial is still armed.
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Unite"}, blocking=True
+    )
+    await _rest(hass, freezer, 1)
+    await _turn(hass, 0.30)  # one on from Unite comes round to News
+    await _rest(hass, freezer, REST_S)
+    assert _stations(played)[2:] == ["unite_01.flac", "news_01.flac"]
+
+
+async def test_a_station_chosen_another_way_before_the_dial_rests_is_not_overturned(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text, voice=True)
+    said = async_mock_service(hass, "assist_satellite", "announce")
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)  # on one, to Learn, which is said and not yet loaded
+    await _rest(hass, freezer, SAY_REST_S)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Unite"}, blocking=True
+    )
+    await _rest(hass, freezer, TUNE_REST_S)
+    assert _stations(played)[1:] == ["unite_01.flac"]  # Learn is not loaded over it
+
+    await _turn(hass, 0.30)
+    await _rest(hass, freezer, SAY_REST_S)
+    await _rest(hass, freezer, TUNE_REST_S)
+    assert [call.data["message"] for call in said] == ["Learn", "News"]
+    assert _stations(played)[2:] == ["news_01.flac?quiet=1"]
+
+
+async def test_a_name_the_device_was_too_busy_to_say_is_said_on_the_next_click(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text, voice=True)
+    said: list[str] = []
+    busy = True  # another announcement is playing on the satellite, once
+
+    async def announce(call: ServiceCall) -> None:
+        nonlocal busy
+        if busy:
+            busy = False
+            raise HomeAssistantError("The satellite is busy")
+        said.append(call.data["message"])
+
+    hass.services.async_register("assist_satellite", "announce", announce)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+    )
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)  # to Work, whose name the device cannot say
+    await _rest(hass, freezer, SAY_REST_S)
+    await _rest(hass, freezer, TUNE_REST_S)
+    assert said == []
+    assert _stations(played)[1:] == ["work_01.flac"]  # so the stream opens with it
+
+    # Four clicks a second apart: each name said, and only the last loaded.
+    for _ in range(4):
+        await _turn(hass, 0.30)
+        await _rest(hass, freezer, SAY_REST_S)
+        await _rest(hass, freezer, 1.0 - SAY_REST_S)
+    await _rest(hass, freezer, TUNE_REST_S)
+    assert said == ["Learn", "Weird", "Nature", "SHEILA B"]
+    assert _stations(played)[2:] == ["sheila_01.flac?quiet=1"]
+
+
 @pytest.fixture
 def device(hass: HomeAssistant) -> None:
     """A flashed device's switch and number, which take what they are asked for."""
@@ -674,6 +803,223 @@ async def test_custom_firmware_is_shown_the_station_again_when_the_integration_r
     assert _state(hass, PLACE) == "4.0"
 
 
+async def test_custom_firmware_switch_is_on_while_static_plays_when_the_device_answers_late(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A change of station on a speaker that reports "idle" between two streams."""
+    waiting: list[tuple[str, str, Context]] = []
+
+    async def turn(call: ServiceCall) -> None:
+        # The device answers a moment later, under the request's context, as
+        # Home Assistant writes an entity's state after a call to it.
+        state = "on" if call.service == "turn_on" else "off"
+        waiting.append((call.data["entity_id"], state, call.context))
+
+    async def device_answers() -> None:
+        while waiting:
+            entity_id, state, context = waiting.pop(0)
+            hass.states.async_set(entity_id, state, context=context)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    async def set_value(call: ServiceCall) -> None:
+        hass.states.async_set(PLACE, str(float(call.data["value"])))
+
+    async def play(call: ServiceCall) -> None:
+        # The speaker stops the stream it is on before it takes the new one.
+        speaker = hass.states.get(SPEAKER)
+        if speaker is not None and speaker.state == "playing":
+            hass.states.async_set(SPEAKER, "idle", {})
+
+    for name in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", name, turn)
+    hass.services.async_register("number", "set_value", set_value)
+    hass.services.async_register("media_player", "play_media", play)
+
+    await _plays(hass, "idle", None)
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static News")
+    await device_answers()
+    assert _state(hass, SWITCH) == "on"
+    await _rest(hass, freezer, 60)  # well past the time a station is given to start
+
+    await _press(hass, freezer, "dial_clockwise")  # on one, to Weird
+    await _rest(hass, freezer, TUNE_REST_S + 0.1)
+    await device_answers()
+    await _plays(hass, "playing", "Static Weird")
+    await device_answers()
+    await _rest(hass, freezer, 60)
+    assert _state(hass, SWITCH) == "on"
+
+
+async def test_custom_firmware_shows_a_station_chosen_another_way_mid_turn(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await _press(hass, freezer, "dial_clockwise")  # on one, to Learn
+    await _rest(hass, freezer, TUNE_REST_S + 0.1)
+    assert _state(hass, PLACE) == "3.0"
+
+    # Unite, asked for by voice while the dial still keeps its place.
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Unite"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _state(hass, PLACE) == "9.0"  # Unite is the ninth and last station
+
+    await _press(hass, freezer, "dial_clockwise")
+    await _rest(hass, freezer, TUNE_REST_S + 0.1)
+    assert _state(hass, PLACE) == "1.0"
+    assert _stations(played)[1:] == ["learn_01.flac", "unite_01.flac", "news_01.flac"]
+
+
+async def test_custom_firmware_clicks_in_one_millisecond_each_count(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    freezer.tick(timedelta(seconds=1))
+    # Home Assistant stamps an event to the millisecond, and three detents
+    # handled back to back fall in one.
+    stamp = datetime.now(UTC).isoformat(timespec="milliseconds")
+    for _ in range(3):
+        hass.states.async_set(BUTTON, stamp, {"event_type": "dial_clockwise"})
+    await hass.async_block_till_done()
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert _state(hass, PLACE) == "5.0"
+    assert _stations(played)[1:] == ["nature_01.flac"]  # three along, from Work
+
+    # The same event written again a second later is not a click.
+    hass.states.async_set(BUTTON, stamp, {"event_type": "dial_clockwise"})
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert _state(hass, PLACE) == "5.0"
+    assert len(played) == 2
+
+
+async def test_custom_firmware_button_back_from_away_does_not_click_again(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+) -> None:
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await _press(hass, freezer, "dial_clockwise")  # one click, to Learn
+    last = hass.states.get(BUTTON)
+    assert last is not None
+    await _rest(hass, freezer, 3)
+    hass.states.async_set(BUTTON, "unavailable")  # the device drops off Wi-Fi
+    await hass.async_block_till_done()
+    await _rest(hass, freezer, 4)
+    # Back 7 s after the click, showing that click again.
+    hass.states.async_set(BUTTON, last.state, dict(last.attributes))
+    await hass.async_block_till_done()
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert _stations(played)[1:] == ["learn_01.flac"]
+
+    await _press(hass, freezer, "dial_clockwise")  # and a click after it counts
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert _stations(played)[1:] == ["learn_01.flac", "weird_01.flac"]
+
+
+async def test_custom_firmware_lights_no_led_for_a_station_past_the_ring(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    doc = json.loads(schedule_text)
+    categories = doc["categories"]
+    last = max(c["sort_index"] for c in categories.values())
+    for n in range(4):  # nine stations today; four more make thirteen, one past the ring
+        extra = copy.deepcopy(categories["sleep_01"])
+        extra.update(
+            id=f"extra_{n:02d}",
+            display_name=f"Extra {n}",
+            u_tag=f"EXTRA {n}",
+            sort_index=last + 1 + n,
+        )
+        categories[extra["id"]] = extra
+
+    async def turn(call: ServiceCall) -> None:
+        hass.states.async_set(SWITCH, "on" if call.service == "turn_on" else "off")
+
+    async def set_value(call: ServiceCall) -> None:
+        # As Home Assistant's number does, for the overlay's 0 to 12.
+        if not 0 <= call.data["value"] <= 12:
+            raise ServiceValidationError(f"Value {call.data['value']} is outside 0 - 12")
+        hass.states.async_set(PLACE, str(float(call.data["value"])), {"max": 12.0})
+
+    for name in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", name, turn)
+    hass.services.async_register("number", "set_value", set_value)
+    await _set_up(hass, aioclient_mock, json.dumps(doc), firmware=True)
+    hass.states.async_set(PLACE, "0", {"max": 12.0})
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Extra 2"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _state(hass, PLACE) == "12.0"
+
+    await _press(hass, freezer, "dial_clockwise")  # on to the thirteenth
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _state(hass, PLACE) == "0.0"
+    assert not [r for r in caplog.records if r.name.endswith(".dial")]
+
+
+async def test_clicks_after_the_integration_is_unloaded_do_nothing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+    device: None,
+) -> None:
+    entry = await _set_up(hass, aioclient_mock, schedule_text, voice=True, firmware=True)
+    said = async_mock_service(hass, "assist_satellite", "announce")
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await _press(hass, freezer, "dial_clockwise")  # turned, then unloaded before it rests
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await _press(hass, freezer, "dial_clockwise")
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert said == []
+    assert len(played) == 1
+    assert put_back == []
+
+
 async def test_a_speaker_given_no_button_keeps_its_volume_dial(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -688,3 +1034,49 @@ async def test_a_speaker_given_no_button_keeps_its_volume_dial(
     await _rest(hass, freezer, 1)
     assert played == []
     assert put_back == []
+
+
+async def test_a_click_made_while_a_station_loads_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The load the dial asked for finishing is not someone else tuning the speaker."""
+    loading = asyncio.Event()
+    asked: list[str] = []
+
+    async def play(call: ServiceCall) -> None:
+        asked.append(call.data["media_content_id"].rsplit("/", 1)[1].split(".")[0])
+        if len(asked) == 2:
+            await loading.wait()
+
+    async def turn(call: ServiceCall) -> None:
+        hass.states.async_set(SWITCH, "on" if call.service == "turn_on" else "off")
+
+    async def set_value(call: ServiceCall) -> None:
+        hass.states.async_set(PLACE, str(float(call.data["value"])))
+
+    hass.services.async_register("switch", "turn_on", turn)
+    hass.services.async_register("switch", "turn_off", turn)
+    hass.services.async_register("number", "set_value", set_value)
+    hass.services.async_register("media_player", "play_media", play)
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    try:
+        await _press(hass, freezer, "dial_clockwise")  # on to Learn
+        await _rest_while_loading(hass, freezer, REST_S + 0.01, lambda: len(asked) == 2)
+        freezer.tick(timedelta(seconds=0.05))
+        stamp = datetime.now(UTC).isoformat()
+        hass.states.async_set(BUTTON, stamp, {"event_type": "dial_clockwise"})  # on to Weird
+        await _spin(hass)
+    finally:
+        loading.set()
+    await _spin(hass)
+    assert _state(hass, PLACE) == "4.0"  # still Weird, not back to Learn
+    await _rest(hass, freezer, REST_S + 0.01)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert asked == ["work_01", "learn_01", "weird_01"]

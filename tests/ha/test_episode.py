@@ -6,14 +6,19 @@ names resolve through a table the test controls. Nothing reaches a network.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from types import SimpleNamespace
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import PropertyMock, patch
 
+import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
@@ -31,7 +36,7 @@ from custom_components.static_radio.episode import (
 )
 from custom_components.static_radio.mp3seek import HEAD_BYTES, Mp3Info, plan_probe
 from custom_components.static_radio.schedule import Episode
-from custom_components.static_radio.station_audio import EpisodeFailedError
+from custom_components.static_radio.station_audio import EpisodeFailedError, Source
 
 FFMPEG = shutil.which("ffmpeg")
 if FFMPEG is None and os.environ.get("CI"):
@@ -39,8 +44,11 @@ if FFMPEG is None and os.environ.get("CI"):
 pytestmark = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg is not installed")
 
 PUBLIC = "93.184.216.34"
+V6 = "2606:2800:220:1:248:1893:25c8:1946"
 NAMES = {
     "shows.example": [PUBLIC],
+    "xn--bcher-kva.example": [PUBLIC],
+    "both.example": [V6, PUBLIC],
     "count.example": ["93.184.216.35"],
     "inside.example": ["10.0.0.5"],
 }
@@ -52,23 +60,9 @@ TONE_MS = 20_000
 @pytest.fixture(scope="module")
 def tone() -> bytes:
     command = [
-            FFMPEG or "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            f"sine=frequency=440:sample_rate=44100:duration={TONE_MS / 1000}",
-            "-b:a",
-            "64k",
-            "-write_xing",
-            "0",
-            "-id3v2_version",
-            "0",
-            "-f",
-            "mp3",
-            "pipe:1",
+        FFMPEG or "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=44100:duration={TONE_MS / 1000}",
+        "-b:a", "64k", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "pipe:1",
     ]  # fmt: skip
     return subprocess.run(  # noqa: S603
         command, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120
@@ -187,7 +181,12 @@ async def test_a_signed_redirect_is_asked_exactly_as_given(
 
 @pytest.mark.parametrize(
     "location",
-    ["https://inside.example/one.mp3", "http://127.0.0.1:8123/api/", "file:///etc/passwd"],
+    [
+        "https://inside.example/one.mp3",
+        "http://127.0.0.1:8123/api/",
+        "file:///etc/passwd",
+        "https://user:secret@shows.example/one.mp3",  # a name and password are not sent anywhere
+    ],
 )
 async def test_a_redirect_into_the_house_fails_the_episode(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, location: str
@@ -205,8 +204,8 @@ async def test_a_redirect_into_the_house_fails_the_episode(
 async def test_a_redirect_that_is_not_an_address_at_all_fails_the_episode(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, location: str
 ) -> None:
-    # Left as the ValueError it starts as, this ended the whole stream, and a
-    # player that reconnects asked the show's host again each time it did.
+    # Left as the ValueError it starts as, this would end the whole stream, and
+    # a player that reconnects would ask the show's host again each time.
     aioclient_mock.get(AT, status=302, headers={"Location": location})
     with pytest.raises(EpisodeFailedError):
         await read(hass, an_episode(), 0)
@@ -261,7 +260,7 @@ M4A_AT = f"https://{PUBLIC}/one.m4a"
 
 async def _relay(
     hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator, start_ms: int
-) -> tuple[object, str, object]:
+) -> tuple[TestClient[Any, Any], str, Source]:
     """Open a non-MP3 episode and give back the client, the relay's path and the source."""
     assert await async_setup_component(hass, "http", {})
     hass.http.register_view(EpisodeRelayView(hass, "0.0.0"))
@@ -281,10 +280,10 @@ async def test_a_file_that_is_not_an_mp3_is_reached_through_this_machine_only(
 ) -> None:
     serve(aioclient_mock, M4A_AT, M4A)
     client, path, source = await _relay(hass, hass_client_no_auth, 600_000)
-    assert source.seek_ms == 600_000  # type: ignore[attr-defined]
+    assert source.seek_ms == 600_000
 
     # What ffmpeg does to seek: ask for a stretch from the middle.
-    answer = await client.get(path, headers={"Range": "bytes=1000-1999"})  # type: ignore[attr-defined]
+    answer = await client.get(path, headers={"Range": "bytes=1000-1999"})
     assert answer.status == 206
     assert answer.headers["Content-Range"] == f"bytes 1000-1999/{len(M4A)}"
     assert await answer.read() == M4A[1000:2000]
@@ -294,8 +293,9 @@ async def test_a_file_that_is_not_an_mp3_is_reached_through_this_machine_only(
     assert sent["User-Agent"] == "HomeAssistant-Static/0.0.0"
 
     # Once ffmpeg is done, the address stops working.
-    source.release()  # type: ignore[attr-defined]
-    assert (await client.get(path)).status == 404  # type: ignore[attr-defined]
+    assert source.release is not None
+    source.release()
+    assert (await client.get(path)).status == 404
 
 
 async def test_one_chance_frame_header_does_not_make_a_file_an_mp3(
@@ -304,13 +304,13 @@ async def test_one_chance_frame_header_does_not_make_a_file_an_mp3(
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     # Compressed audio holds four bytes that read as an MP3 frame header about
-    # one time in three. Taken for an MP3, the file was cut at a made-up byte
-    # and its slot was silent.
+    # one time in three. Taken for an MP3, the file would be cut at a made-up
+    # byte and its slot left silent.
     chance = M4A[:64] + b"\xff\xfb\x90\x00" + M4A[64:]
     assert isinstance(plan_probe(chance[:HEAD_BYTES], len(chance)), Mp3Info)
     serve(aioclient_mock, M4A_AT, chance)
     _client, _path, source = await _relay(hass, hass_client_no_auth, 600_000)
-    assert source.seek_ms == 600_000  # type: ignore[attr-defined]
+    assert source.seek_ms == 600_000
 
 
 async def test_a_redirect_into_the_house_is_refused_by_the_relay_too(
@@ -324,13 +324,12 @@ async def test_a_redirect_into_the_house_is_refused_by_the_relay_too(
     aioclient_mock.clear_requests()
     aioclient_mock.get(M4A_AT, status=302, headers={"Location": "http://192.168.1.1/admin"})
 
-    answer = await client.get(path, headers={"Range": "bytes=0-99"})  # type: ignore[attr-defined]
+    answer = await client.get(path, headers={"Range": "bytes=0-99"})
 
     assert answer.status == 502
     assert "Location" not in answer.headers
-    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [
-        M4A_AT
-    ]  # the house was not asked
+    # The house was not asked.
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [M4A_AT]
 
 
 async def test_the_relay_knows_nothing_without_a_key(
@@ -341,7 +340,7 @@ async def test_the_relay_knows_nothing_without_a_key(
     serve(aioclient_mock, M4A_AT, M4A)
     client, _, _ = await _relay(hass, hass_client_no_auth, 0)
     before = aioclient_mock.call_count
-    assert (await client.get("/api/static_radio/episode/not-a-key")).status == 404  # type: ignore[attr-defined]
+    assert (await client.get("/api/static_radio/episode/not-a-key")).status == 404
     assert aioclient_mock.call_count == before
 
 
@@ -359,4 +358,224 @@ async def test_the_relay_knows_nothing_without_a_key(
     ],
 )
 def test_only_this_machine_may_use_the_relay(remote: str | None, allowed: bool) -> None:
-    assert _from_this_machine(SimpleNamespace(remote=remote)) is allowed  # type: ignore[arg-type]
+    request = SimpleNamespace(remote=remote, transport=None)
+    assert _from_this_machine(request) is allowed  # type: ignore[arg-type]
+
+
+def test_only_this_machine_may_use_the_relay_at_the_address_it_listens_on() -> None:
+    """Home Assistant told to listen on one LAN address is called there, from there."""
+    called = SimpleNamespace(get_extra_info=lambda _name: ("192.168.1.10", 8123))
+    mine = SimpleNamespace(remote="192.168.1.10", transport=called)
+    neighbor = SimpleNamespace(remote="192.168.1.20", transport=called)
+    assert _from_this_machine(mine) is True  # type: ignore[arg-type]
+    assert _from_this_machine(neighbor) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("server_host", "relay_host"),
+    [
+        (None, "127.0.0.1"),
+        (["0.0.0.0", "::"], "127.0.0.1"),  # noqa: S104 - Home Assistant's default
+        (["192.168.1.10"], "192.168.1.10"),
+        (["::"], "[::1]"),
+        (["fd00::10"], "[fd00::10]"),
+    ],
+)
+async def test_the_relay_is_where_home_assistant_listens(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+    server_host: list[str] | None,
+    relay_host: str,
+) -> None:
+    serve(aioclient_mock, M4A_AT, M4A)
+    assert await async_setup_component(hass, "http", {})
+    hass.http.server_host = server_host
+    opener = episode_opener(hass, async_get_clientsession(hass), "0.0.0")
+    source = await opener(an_episode(M4A_URL), 0)
+    assert source.url is not None
+    assert source.url.startswith(f"http://{relay_host}:{hass.http.server_port}/api/")
+
+
+async def test_a_caller_from_elsewhere_gets_nothing_from_the_relay(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    serve(aioclient_mock, M4A_AT, M4A)
+    client, path, _ = await _relay(hass, hass_client_no_auth, 600_000)
+    before = aioclient_mock.call_count
+    with patch.object(
+        web.BaseRequest, "remote", new_callable=PropertyMock, return_value="192.168.1.20"
+    ):
+        answer = await client.get(path, headers={"Range": "bytes=0-99"})
+    assert answer.status == 404
+    assert aioclient_mock.call_count == before
+
+
+class _CutResponse(AiohttpClientMockResponse):  # type: ignore[misc]
+    """A host's answer that stops partway through its body."""
+
+    def __init__(self, *args: Any, sent: bytes, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._sent = sent
+
+    @property
+    def content(self) -> Any:
+        sent = self._sent
+
+        async def iter_chunked(_size: int) -> AsyncIterator[bytes]:
+            yield sent
+            raise aiohttp.ClientPayloadError("the host closed the connection")
+
+        return SimpleNamespace(iter_chunked=iter_chunked)
+
+
+async def test_a_host_that_stops_partway_cuts_the_relays_answer_short(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Not a clean end, and nothing else written into the audio: ffmpeg sees a cut."""
+    serve(aioclient_mock, M4A_AT, M4A)
+    client, path, source = await _relay(hass, hass_client_no_auth, 600_000)
+    assert source.cut is not None
+    assert not source.cut()
+    aioclient_mock.clear_requests()
+    whole = f"bytes 1000-{len(M4A) - 1}/{len(M4A)}"
+
+    async def cut(method: str, url: object, _data: object) -> AiohttpClientMockResponse:
+        return _CutResponse(
+            method, url, status=206, sent=M4A[1000:5000],
+            headers={"Content-Range": whole, "Content-Length": str(len(M4A) - 1000)},
+        )  # fmt: skip
+
+    aioclient_mock.get(M4A_AT, side_effect=cut)
+    answer = await client.get(path, headers={"Range": "bytes=1000-"})
+    assert answer.status == 206
+    got = bytearray()
+    async with asyncio.timeout(5):  # the connection ends at once, and does not hang
+        with pytest.raises(aiohttp.ClientPayloadError):
+            async for chunk in answer.content.iter_any():
+                got += chunk
+    assert bytes(got) == M4A[1000:5000]
+    assert source.cut()  # the decoder is told, since ffmpeg would take it for the end
+
+
+async def test_ffmpeg_hanging_up_is_not_a_cut(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """ffmpeg drops a connection whenever it seeks: that is not the host stopping short."""
+    serve(aioclient_mock, M4A_AT, M4A)
+    client, path, source = await _relay(hass, hass_client_no_auth, 600_000)
+    answer = await client.get(path, headers={"Range": "bytes=0-"})
+    assert answer.status == 206
+    await answer.content.read(1000)
+    answer.close()
+    await asyncio.sleep(0.1)
+    assert source.cut is not None
+    assert not source.cut()
+
+
+async def test_the_host_is_named_for_its_certificate_and_in_the_host_header(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes
+) -> None:
+    serve(aioclient_mock, AT, tone)
+    session = async_get_clientsession(hass)
+    asked: list[dict[str, Any]] = []
+    request = session._request  # the harness puts its mock here
+
+    async def recorded(method: str, url: Any, **options: Any) -> Any:
+        asked.append(options)
+        return await request(method, url, **options)
+
+    object.__setattr__(session, "_request", recorded)  # as the harness itself sets it
+    try:
+        await read(hass, an_episode(), 0)
+    finally:
+        object.__setattr__(session, "_request", request)
+    assert asked[0]["server_hostname"] == "shows.example"
+    assert asked[0]["headers"]["Host"] == "shows.example"
+
+
+@pytest.mark.parametrize(
+    ("audio_url", "at", "host"),
+    [
+        # A name in another script goes out the one way a header can carry it.
+        ("https://bücher.example/one.mp3", f"https://{PUBLIC}/one.mp3", "xn--bcher-kva.example"),
+        (
+            "https://[2606:4700::1111]:8443/one.mp3",
+            "https://[2606:4700::1111]:8443/one.mp3",
+            "[2606:4700::1111]:8443",
+        ),
+    ],
+)
+async def test_the_host_header_is_one_a_server_can_read(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes,
+    audio_url: str, at: str, host: str,
+) -> None:  # fmt: skip
+    serve(aioclient_mock, at, tone)
+    assert await read(hass, an_episode(audio_url), 0) == tone
+    assert aioclient_mock.mock_calls[0][3]["Host"] == host
+
+
+async def test_an_address_that_cannot_be_reached_gives_way_to_the_next(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes
+) -> None:
+    """A public IPv6 address with no IPv6 route out: the host's IPv4 address still works."""
+    unreachable = aiohttp.ClientConnectorError(
+        SimpleNamespace(host=V6, port=443, ssl=True),  # type: ignore[arg-type]
+        OSError(101, "Network is unreachable"),
+    )
+    aioclient_mock.get(f"https://[{V6}]/one.mp3", exc=unreachable)
+    serve(aioclient_mock, AT, tone)
+    assert await read(hass, an_episode("https://both.example/one.mp3"), 0) == tone
+    assert [str(call[1]) for call in aioclient_mock.mock_calls] == [f"https://[{V6}]/one.mp3", AT]
+
+
+async def test_a_range_past_the_end_of_a_short_file_is_its_end_not_a_failure(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes
+) -> None:
+    """The file is shorter than its header says: there is nothing left to play."""
+
+    async def answer(method: str, url: object, _data: object) -> AiohttpClientMockResponse:
+        asked = aioclient_mock.mock_calls[-1][3].get("Range")
+        if asked == "bytes=0-32767":
+            return AiohttpClientMockResponse(
+                method, url, status=206, response=tone[:32768],
+                headers={"Content-Range": f"bytes 0-32767/{len(tone)}"},
+            )  # fmt: skip
+        return AiohttpClientMockResponse(method, url, status=416)
+
+    aioclient_mock.get(AT, side_effect=answer)
+    assert await read(hass, an_episode(), 10_000) == b""
+    assert aioclient_mock.call_count == 2
+
+
+def _mp4(*boxes: tuple[bytes, int]) -> bytes:
+    """An MP4's top-level boxes, each its name and the size it claims, as far as 64 KB."""
+    made = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A isom"
+    for kind, size in boxes:
+        made += size.to_bytes(4) + kind + bytes(min(size, 32_000) - 8)
+    return made + bytes(64 * 1024 - len(made))
+
+
+async def test_an_mp4_with_its_index_at_the_end_from_a_host_without_ranges_is_not_downloaded(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Through a pipe ffmpeg would read the whole file for its index and play none of it."""
+    serve(aioclient_mock, M4A_AT, _mp4((b"free", 16), (b"mdat", 5_000_000)), ranges=False)
+    with pytest.raises(EpisodeFailedError, match="index at its end"):
+        await read(hass, an_episode(M4A_URL), 0)
+    assert aioclient_mock.call_count == 1
+
+
+async def test_an_mp4_with_its_index_first_from_a_host_without_ranges_plays_from_the_top(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    faststart = _mp4((b"moov", 2000), (b"mdat", 5_000_000))
+    serve(aioclient_mock, M4A_AT, faststart, ranges=False)
+    assert await read(hass, an_episode(M4A_URL), 600_000) == faststart
+    assert "Range" not in aioclient_mock.mock_calls[-1][3]

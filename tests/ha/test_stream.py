@@ -8,9 +8,12 @@ the decoding and encoding. Nothing reaches a network and no episode is used.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import ipaddress
 import itertools
 import json
+import logging
 import os
 import re
 import select
@@ -23,11 +26,14 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -109,6 +115,9 @@ def _pinned() -> Iterator[None]:
     with (
         patch("custom_components.static_radio.feed._resolve", resolve),
         patch.object(stream, "now_ms", lambda: NOW_MS),
+        # The stream's clock is pinned, Home Assistant's is not: the saved
+        # schedule is taken whatever day the tests run on.
+        patch("custom_components.static_radio.check_schedule", parse_schedule),
     ):
         yield
 
@@ -215,6 +224,11 @@ async def test_a_connection_that_drops_at_once_costs_the_shows_host_nothing(
     client, entry, mock = tuned
     response = await client.get(stream_path(hass, entry, SPEAKER, STATION, say=True))
     assert (await response.content.readexactly(4)) == b"fLaC"
+    # It reads a little, as a prober does, and goes before the connection settles.
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(stream.SETTLE_S / 3):
+            while await response.content.read(65536):
+                pass
     response.close()
     await asyncio.sleep(stream.SETTLE_S + 0.4)
     assert _audio_calls(mock) == []
@@ -324,7 +338,11 @@ async def test_the_spoken_opening_is_ready_for_the_second_listen_not_the_first(
 
     # Home Assistant's own text-to-speech cannot be imported here (its
     # requirements are not installed), so a stand-in takes its place.
-    stand_in = SimpleNamespace(generate_media_source_id=source, async_get_media_source_audio=audio)
+    stand_in = SimpleNamespace(
+        async_resolve_engine=lambda _hass, _engine: "tts.stand_in",
+        generate_media_source_id=source,
+        async_get_media_source_audio=audio,
+    )
     # Setting up has already tried every name and found no text-to-speech.
     await hass.async_block_till_done(wait_background_tasks=True)
     hass.config.components.add("tts")
@@ -439,3 +457,125 @@ async def test_a_listener_who_leaves_with_sound_unread_leaves_nothing_running(
     async with asyncio.timeout(10):
         while view.serving:
             await asyncio.sleep(0.1)
+
+
+async def test_a_caller_from_outside_the_home_is_not_served(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    client, entry, mock = tuned
+    path = stream_path(hass, entry, SPEAKER, STATION, say=True)
+    with patch.object(web.BaseRequest, "remote", new_callable=PropertyMock, return_value="8.8.8.8"):
+        response = await client.get(path)
+        status = response.status
+        response.close()
+    assert status == 404
+    assert _audio_calls(mock) == []
+
+
+async def test_a_station_name_no_header_can_carry_is_made_one_that_can(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    """A line break in a name would make every listen of that station fail."""
+    client, entry, _ = tuned
+    coordinator = entry.runtime_data
+    renamed = tuple(
+        dataclasses.replace(s, display_name="News\r\nSet-Cookie: a=b\x00")
+        if s.station_id == STATION
+        else s
+        for s in coordinator.data.stations
+    )
+    coordinator.data = dataclasses.replace(coordinator.data, stations=renamed)
+
+    headers, flac = await _read(client, stream_path(hass, entry, SPEAKER, STATION, say=True), 1.0)
+
+    assert headers["icy-name"] == "Static NewsSet-Cookie: a=b"
+    assert flac.startswith(b"fLaC")
+
+
+async def test_stopping_home_assistant_ends_every_open_stream(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    """Left open, a stream holds up Home Assistant's shutdown while the web server waits for it."""
+    client, entry, _ = tuned
+    view = hass.data[stream._VIEW_KEY]
+    listening = await client.get(stream_path(hass, entry, SPEAKER, STATION, say=True))
+    assert (await listening.content.readexactly(4)) == b"fLaC"
+    assert view.serving
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+
+    async with asyncio.timeout(5):
+        while view.serving:
+            await asyncio.sleep(0.05)
+    listening.close()
+
+
+def _tts(said: list[str], *, engine: str | None, error: str | None = None) -> SimpleNamespace:
+    """A stand-in for Home Assistant's text-to-speech, which cannot be imported here."""
+
+    def source(_hass: HomeAssistant, message: str, **_how: object) -> str:
+        said.append(message)
+        if engine is None:
+            raise HomeAssistantError("Invalid TTS provider selected")  # as tts does then
+        if error is not None:
+            raise HomeAssistantError(error)
+        return "media-source://tts/x"
+
+    async def audio(_hass: HomeAssistant, _source: str) -> tuple[str, bytes]:
+        return "wav", _tone(700, ("-f", "wav"))
+
+    return SimpleNamespace(
+        async_resolve_engine=lambda _hass, _engine: engine,
+        generate_media_source_id=source,
+        async_get_media_source_audio=audio,
+    )
+
+
+async def test_with_no_engine_to_speak_with_nothing_is_tried_or_logged(
+    hass: HomeAssistant, tuned: Tuned, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Text-to-speech is loaded on every install, with an engine on far fewer."""
+    station = SCHEDULE.station(STATION)
+    assert station is not None
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config.components.add("tts")
+    said: list[str] = []
+    with (
+        patch.dict(sys.modules, {"homeassistant.components.tts": _tts(said, engine=None)}),
+        caplog.at_level(logging.DEBUG, logger=opening.__name__),
+    ):
+        for _ in range(3):
+            assert opening.opening_for(hass, FFMPEG or "ffmpeg", station) == b""
+            await hass.async_block_till_done(wait_background_tasks=True)
+    assert said == []
+    assert [r for r in caplog.records if r.name == opening.__name__] == []
+
+
+async def test_a_name_that_cannot_be_spoken_is_logged_once_and_tried_again_later(
+    hass: HomeAssistant, tuned: Tuned, caplog: pytest.LogCaptureFixture
+) -> None:
+    station = SCHEDULE.station(STATION)
+    assert station is not None
+    await hass.async_block_till_done(wait_background_tasks=True)
+    hass.config.components.add("tts")
+    said: list[str] = []
+    stand_in = _tts(said, engine="tts.cloud", error="The voice is not available")
+
+    async def listen() -> None:
+        assert opening.opening_for(hass, FFMPEG or "ffmpeg", station) == b""
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    with (
+        patch.dict(sys.modules, {"homeassistant.components.tts": stand_in}),
+        caplog.at_level(logging.DEBUG, logger=opening.__name__),
+    ):
+        await listen()
+        await listen()  # straight after: not tried again
+        assert len(said) == 1
+        # RETRY_AFTER_S later, it is.
+        hass.data[opening._KEY].failed_at[station.display_name] -= opening.RETRY_AFTER_S + 1
+        await listen()
+        assert len(said) == 2
+
+    levels = [r.levelno for r in caplog.records if r.name == opening.__name__]
+    assert levels == [logging.WARNING, logging.DEBUG]

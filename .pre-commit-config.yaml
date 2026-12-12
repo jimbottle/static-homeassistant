@@ -1,4 +1,6 @@
-# Hooks from the Raylytics VC Standard (templates/pre-commit/base.yaml + python.yaml)
+# The hooks scripts/install-hooks.sh installs. CI runs the pre-commit ones on
+# every change; the commit-msg ones check each commit's message locally, and
+# the pr-title job in ci.yml checks a pull request's title and messages.
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0
@@ -35,9 +37,12 @@ repos:
 - repo: local
   hooks:
   - id: no-ai-bylines
-    name: refuse AI bylines
-    entry: 'Co-Authored-By: (Claude|Copilot|Cursor)|noreply@anthropic\.com|Generated with \[?Claude'
+    name: refuse AI bylines and session links
+    entry: 'Co-Authored-By: *(Claude|Copilot|Cursor)|noreply@anthropic\.com|Generated with \[?Claude|^Claude-Session:|claude\.ai/code/session_'
     language: pygrep
+    args:
+    - --ignore-case
+    - --multiline
     stages:
     - commit-msg
   - id: subject-72

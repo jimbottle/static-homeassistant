@@ -1,35 +1,20 @@
-# roborev snapshots
-/.roborev/
+# Python and tools
+__pycache__/
+.venv/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+dist/
+*.log
 
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-
-# Local-only: tracker data, session state and the working plan stay on the
-# machine that runs the work and never reach the remote
-.beads/
-.claude/state/
-.claude/settings.local.json
-/static-radio-home-assistant-plan.md
-
-# Raylytics VC Standard
+# Local settings and editors
 .env
 .env.*
-!.env.example
 .DS_Store
 .idea/
 .vscode/
-*.log
-QUEUE.md
-HANDOFF*
-__pycache__/
-.venv/
-dist/
-.ruff_cache/
-.pytest_cache/
 
-# Spike output: connection logs and recordings hold house addresses and audio
+# Measurement output: connection logs and room recordings
 spikes/out/
 spikes/**/*.wav
 spikes/**/*.flac

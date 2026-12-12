@@ -1,8 +1,8 @@
-# Raylytics VC Standard, templates/release.yml (STANDARD.md §7, §12).
-# Runs when scripts/release.sh pushes a vX.Y.Z tag: builds what proves
-# something (scripts/dist.sh, when the repo has one, writes dist/), takes the
-# release notes from the tag's CHANGELOG section with git-cliff, and creates
-# the GitHub Release. Not installed in would-you-kindly, which keeps goreleaser.
+# Runs when a vX.Y.Z tag is pushed (scripts/release.sh tag): checks that the
+# tagged commit is on main, builds the zip with scripts/dist.sh, takes the
+# release notes from the tag's changelog section with git-cliff, and creates
+# the GitHub Release. A version with a suffix (vX.Y.Z-rc.N) is published as a
+# pre-release, so HACS does not offer it to everyone as an update.
 name: release
 
 on:
@@ -19,18 +19,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Build distributables
+          persist-credentials: false
+      # main takes changes only through reviewed pull requests with green
+      # checks; a tag anywhere else would publish code that has had neither.
+      - name: The tag is on main
         run: |
-          if [ -x scripts/dist.sh ]; then scripts/dist.sh; else echo "no scripts/dist.sh; nothing to attach"; fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - name: Build the zip
+        run: scripts/dist.sh
+      # --latest is the newest tag's section, and --tag names the tag pushed.
+      # A release's notes run from the release before it, its candidates'
+      # changes included, so for a release only release tags count
+      # (scripts/release.sh writes CHANGELOG.md the same way).
       - name: Release notes from the changelog
-        run: uvx --from 'git-cliff==2.14.2' git-cliff --latest --strip header > notes.md
+        run: |
+          only=()
+          case "$GITHUB_REF_NAME" in *-*) ;; *) only=(--tag-pattern '^v[0-9]+\.[0-9]+\.[0-9]+$') ;; esac
+          uvx --from 'git-cliff==2.14.2' git-cliff --latest --tag "$GITHUB_REF_NAME" "${only[@]}" --strip header > notes.md
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -d dist ] && [ -n "$(ls -A dist)" ]; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
-          else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
-          fi
+          pre=()
+          case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" "${pre[@]}" --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*

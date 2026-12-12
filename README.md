@@ -22,9 +22,9 @@ Installed by hand as a development copy, the integration:
 - optionally turns a speaker's own volume dial into a tuning dial. Give a speaker its
   "Button press" entity on the Configure screen (a Voice Preview Edition on stock firmware
   has one) and a double press of its button makes each click of the dial one station along
-  Static's dial for the next 8 seconds. The speaker says each station's name as the dial
-  reaches it and loads the one you stop on. The volume is put back after each click, so
-  expect a brief flicker of it. Left alone, the dial is the volume dial again.
+  Static's dial, until 8 seconds pass with no click. The speaker says each station's name
+  as the dial reaches it and loads the one you stop on. The volume is put back after each
+  click, so expect a brief flicker of it. Left alone, the dial is the volume dial again.
   Optional custom firmware for the Voice Preview Edition makes this the full
   experience: no double press, and an LED on the ring for the station the dial
   is on (see [docs/dial-firmware.md](docs/dial-firmware.md); checked by hand on one
@@ -88,6 +88,8 @@ been tried.
 An English sentence file ships in the integration. It is not switched on for you: copy
 `custom_components/static_radio/sentences/en.yaml` to `custom_sentences/en/static_radio.yaml`
 in your configuration, then reload conversation (Developer tools → YAML) or restart.
+The copy does not change when the integration does, so copy the file again after each
+update.
 
 Every sentence has the word "Static" in it. Spoken to a speaker, it understands:
 
@@ -102,10 +104,12 @@ Station names are Static's own and no others: no nicknames. The one short form i
 name in Static's own listen address, so "Static Sheila" is SHEILA B. No sentence names a speaker.
 With one speaker chosen on the Configure screen, the music goes to it. With more than one,
 it goes to the speaker you spoke to: the one that is the same device as the microphone, or
-failing that the only one in the same area. Give each voice device and its speaker the same
-area in Home Assistant, or it will answer that it cannot tell which speaker you mean. This
-matters most through Music Assistant, whose player can be a separate device from the
-microphone. It has been tried with one speaker only.
+failing that the only one in the same area. "Next", "previous" and the questions also find
+the one speaker that is playing Static. Give each voice device and its speaker the same
+area in Home Assistant; otherwise playing or tuning by voice answers "I cannot tell which
+speaker you mean, so give this voice device and its speaker the same area in Home
+Assistant." This matters most through Music Assistant, whose player can be a separate
+device from the microphone. It has been tried with one speaker only.
 
 What it leaves alone, on purpose:
 
@@ -131,8 +135,20 @@ It follows the ground rules in Static's [developer guide](https://staticradio.ap
   A try that played a minute or more before the host stopped does not count, because some
   hosts cut a long download every few minutes.
 - It asks Static for the schedule at most every 15 minutes and for listener counts at most
-  once a minute, and a show's own feed at most once a day.
-- Each show's Support link is shown wherever what is playing is shown.
+  once a minute, and a show's own feed at most once a day. Before it has a first schedule,
+  a request that never reached Static, because the network was not up yet, is tried again
+  after a minute.
+- Every request names the integration and its version in its User-Agent
+  (`HomeAssistant-Static/<version>`), and the schedule is asked for with `If-None-Match`,
+  so an unchanged file costs a 304.
+- Each show's Support link, when it has one, is shown beside the episode's link on the
+  station sensors, the example card and the media browser. Asked what is on, the voice
+  reply says the show has one; "what's the Static support link" reads it out or sends it
+  to your phone. Bulletins have none.
+
+To see every request it makes, set the logger `custom_components.static_radio.requests` to
+`debug`: one line per request, with its host, path and User-Agent (never the query, which
+can carry a signature).
 
 Home Assistant decodes each episode and sends the speaker one continuous stream, because
 the reference speaker cannot start a file partway through. The stream's address works only
@@ -150,6 +166,8 @@ A stream opens with a little over three seconds the speaker can start on at once
 episode joins at the live moment. A slow show host makes that opening longer; it never
 makes the stream late.
 
+The measurements are in [docs/measurements.md](docs/measurements.md).
+
 ## Development
 
 ```bash
@@ -163,14 +181,20 @@ Core 2026.7.2. `tools/deploy-dev.sh` copies the integration to a development Hom
 Assistant over SSH; it names no host of its own and restarts nothing.
 
 Changes land as squash-merged pull requests with Conventional Commit titles.
-[CLAUDE.md](CLAUDE.md) is the contributor guide, including the rules from
-Static that every change has to keep.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules from Static that every change keeps, and
+how to set up and send a change.
 
 ## Releasing
 
 Nothing has been released. Releases will be `vX.Y.Z` tags cut with
 `scripts/release.sh`, with a changelog generated from the commit history and a zip of the
 integration, built by `scripts/dist.sh`, attached to each one.
+
+## Reporting a problem
+
+Open an issue at https://github.com/jimbottle/static-homeassistant/issues with your Home
+Assistant version, the speaker, and the log lines from `custom_components.static_radio`.
+This integration is unofficial: please report its problems here, not to Static.
 
 ## License
 

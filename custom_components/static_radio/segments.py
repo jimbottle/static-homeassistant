@@ -3,8 +3,8 @@
 A station is one endless stream. This file says what goes into it and in what
 order, from the moment a speaker tunes in: how far into which episode to
 start, how much of its audio to send, and how much silence follows before the
-next one. station_audio.py makes the sound; this file does the sums,
-so they can be checked against Static's own timeline without a speaker.
+next one. station_audio.py makes the sound; this file does the sums, so they
+can be checked against Static's own timeline without a speaker.
 
 The stream is cut to the timeline exactly. Each piece is as long as the slot
 it fills, never as long as the file happened to be, so the stream's own clock

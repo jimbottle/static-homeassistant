@@ -1,10 +1,9 @@
-# Raylytics VC Standard, templates/cliff.toml (STANDARD.md §7, §12).
-# git-cliff configuration: Keep a Changelog layout generated from Conventional
-# Commits. feat -> Added, fix -> Fixed, perf and refactor -> Changed,
-# revert -> Reverted, `!` or BREAKING CHANGE -> Breaking; docs, style, test,
-# build, ci and chore (including chore(release)) are skipped.
-# scripts/bootstrap-repo.sh fills <repo> in repo_url below; the commit and
-# compare links are built from it.
+# git-cliff: the changelog, in Keep a Changelog layout, generated from
+# Conventional Commit subjects. A `!` or a BREAKING CHANGE footer -> Breaking;
+# feat -> Added, fix -> Fixed, perf and refactor -> Changed, revert ->
+# Reverted. docs, style, test, build, ci and chore (including chore(release))
+# are left out, and so is the measurement code under spikes/ (scope spike).
+# The commit and compare links are built from repo_url below.
 
 [changelog]
 header = """
@@ -40,7 +39,6 @@ body = """
 [unreleased]: {{ repo_url }}/compare/{{ previous.version }}...HEAD
 {% endif %}
 """
-footer = ""
 trim = true
 
 [git]
@@ -51,11 +49,19 @@ protect_breaking_commits = true
 filter_commits = false
 tag_pattern = "v[0-9].*"
 skip_tags = ""
-ignore_tags = "rc|alpha|beta"
+# A release candidate has its own section. With rc tags ignored here,
+# git-cliff 2.14.2 gave the release after one empty notes and wrote the
+# release before it into CHANGELOG.md twice. For a release, release.sh and
+# release.yml pass a tag pattern that matches release tags only.
+ignore_tags = ""
 topo_order = false
 sort_commits = "oldest"
 commit_parsers = [
   { message = "^chore\\(release\\)", skip = true },
+  # Breaking changes are matched first: the first parser that matches wins.
+  { message = "^[a-z]+(\\([^)]*\\))?!:", group = "<!-- 4 -->Breaking" },
+  { footer = "^BREAKING[ -]CHANGE", group = "<!-- 4 -->Breaking" },
+  { message = "^[a-z]+\\(spike\\)", skip = true },
   { message = "^feat", group = "<!-- 0 -->Added" },
   { message = "^fix", group = "<!-- 1 -->Fixed" },
   { message = "^perf", group = "<!-- 2 -->Changed" },
@@ -67,9 +73,7 @@ commit_parsers = [
   { message = "^build", skip = true },
   { message = "^ci", skip = true },
   { message = "^chore", skip = true },
-  { body = ".*BREAKING CHANGE", group = "<!-- 4 -->Breaking" },
-  { breaking = true, group = "<!-- 4 -->Breaking" },
-  # Anything else (a subject whose "type" is not one of the eleven, such as a
-  # bd issue id or a capitalised word before the colon) is not a changelog entry.
+  # Anything else (a subject whose type is not one of the eleven, or a
+  # capitalised word before the colon) is not a changelog entry.
   { message = ".*", skip = true },
 ]

@@ -1,22 +1,22 @@
-# Spikes
+# Measurement code
 
-Throwaway measurement code. Nothing under this folder is reused in the
-integration, and nothing here fetches, plays or converts Static's audio.
+Code used to measure speakers while the integration was designed; the results
+are in [docs/measurements.md](../docs/measurements.md). Nothing under this
+folder is used by the integration, and nothing here fetches, plays or
+converts Static's audio.
 
 ## click_track: can a speaker hold the live moment?
 
 Static's stations are live: everyone hears the same moment. A speaker starts
 sounding some time after it is handed a stream. If that delay is steady, a
 fixed lead covers it; if it varies from one tune to the next by more than the
-tolerance, nothing does. This spike measures the delay and its spread before
-any real stream code is written.
+tolerance, nothing does. This measures the delay and its spread.
 
 - `clicks.py` defines the sound: a click on every wall-clock second, a longer
   beep on every tenth second and every minute.
-- `server.py` serves it as an endless FLAC stream, the way the real station
-  stream will be served: each connection starts at the live click plus a lead,
-  reports no duration, and is sent as fast as it is read. It logs every
-  connection.
+- `server.py` serves it as an endless FLAC stream: each connection starts at
+  the live click plus a lead and reports no duration, as the station stream
+  does, and is sent as fast as it is read. It logs every connection.
 - `analyze.py` reads a recording and prints how far what was heard is from the
   clock.
 
@@ -24,13 +24,13 @@ any real stream code is written.
   Assistant to play the stream, records the room, measures each tune and
   writes one line per tune to `spikes/out/results.jsonl`.
 
-### Running the whole spike
+### Running the whole measurement
 
 One machine does everything, so it has to sit within a couple of metres of the
 speaker, on the home network, plugged in and awake, for about three hours. The
 room should be quiet and nobody should use the speaker meanwhile.
 
-Put the house's details in an untracked `.env.spike` at the repo root (the
+Put your home's details in an untracked `.env.spike` at the repo root (the
 names are listed at the top of `run.py`; none has a default), then:
 
 ```bash

@@ -79,9 +79,11 @@ lights whole under a held button.
   <https://github.com/esphome/home-assistant-voice-pe/releases> and send it
   with `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <address> --file <the image>`.
 
-Then remove the three "Static dial" entities Home Assistant no longer finds.
-The integration goes back to the double press by itself: it looks for the
-"Static dial" switch each time it loads.
+Then remove the three "Static dial" entities Home Assistant no longer finds,
+and reload the integration: until then the double press does nothing. The
+integration looks for the "Static dial" switch in Home Assistant's entity
+registry when it loads, and a switch the device no longer has stays there
+until it is removed.
 
 ## Tried so far
 
@@ -89,7 +91,8 @@ The integration goes back to the double press by itself: it looks for the
 |---|---|
 | The overlay passes ESPHome 2026.6.0's config check | Done 2026-11-20 |
 | The overlay compiles in full with ESPHome 2026.6.0 | Done 2026-11-20: 2,852,224 bytes, 35.1 % of flash, 21.6 % of RAM |
-| The integration takes the overlay's clicks, switches "Static dial" with playback and sets the station number | Tests only |
+| The integration takes the overlay's clicks and sets the station number | Verified 2026-11-20 |
+| The integration switches "Static dial" on and off with playback | Tests only |
 | Flashed on a device over the network, and over USB | Done 2026-11-20. The device kept its name and its encryption key, and Home Assistant found the three new entities |
 | A plain turn tunes: each name said, one LED per station, the station stopped on loaded | Verified 2026-11-20 |
 | On from the last station round to the first, by the dial and by "next Static station" | Verified 2026-11-20 |

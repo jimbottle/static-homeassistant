@@ -74,7 +74,7 @@ SOAK_S = 2 * 3600
 SOAK_SAMPLE_EVERY_S = 300
 SSH_TRIES = 3
 SSH_RETRY_AFTER_S = 5
-QUIET_BEFORE_S = 600  # the house rule: nothing audible within ten minutes of real use
+QUIET_BEFORE_S = 600  # nothing audible within ten minutes of someone using the speaker
 PASS_WITHIN_S = 1.0
 PASS_AT_LEAST = 18
 WORST_ALLOWED_S = 2.0
@@ -722,8 +722,8 @@ def run_command(spike: Spike, args: argparse.Namespace) -> None:
         spike.soak(args.arm, args.seconds)
     else:
         # What is heard comes first, arm A before anything commands the
-        # speaker's own player. The silent passes go last: they are where a
-        # night went wrong once, and by then nothing measured depends on them.
+        # speaker's own player. The silent passes go last, so that nothing
+        # measured depends on them.
         passed: list[tuple[float, str]] = []
         for letter in args.arms:
             rows = spike.arm(letter, TUNES, silent=False)

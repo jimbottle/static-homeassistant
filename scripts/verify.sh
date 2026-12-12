@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The one gate for this repo: lint, format, types, tests. Run it from the repo
-# root before calling any task done; CI's test job runs the same script.
-# The pure-Python tests (timeline, seek, API client) are also run a second time
-# in an environment with no Home Assistant in it, to keep the promise that
-# they need none. Prints a one-line verdict with the test count as its last line.
+# The gate for this repo: lint, format, types, tests. CI's test job runs this
+# same script. The pure-Python tests (everything outside tests/ha/) also run a
+# second time in an environment with no Home Assistant in it, to keep the
+# promise that they need none. The last line is the verdict, with the test
+# count.
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # A missing .venv makes `python` fall back to whatever is first on PATH, and
 # the failures that follow look like test failures. uv run always uses the

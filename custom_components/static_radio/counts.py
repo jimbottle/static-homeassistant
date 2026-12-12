@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.loader import async_get_integration
 
-from .api import COUNTS_MIN_INTERVAL_S, CountsClient
+from .api import COUNTS_MIN_INTERVAL_S, COUNTS_STALE_S, CountsClient
 from .const import DOMAIN
 from .coordinator import session_fetch
 
@@ -66,5 +66,11 @@ class CountsCoordinator(DataUpdateCoordinator[dict[str, int | None]]):
         self._client = client
 
     async def _async_update_data(self) -> dict[str, int | None]:
-        # The client never raises: a failed request keeps the last numbers.
-        return await self._client.get()
+        # A failed request keeps the last numbers for a few minutes. Past
+        # that the sensors go unavailable rather than show an old count as live.
+        counts = await self._client.get()
+        if counts is None:
+            raise UpdateFailed(
+                f"no listener counts from Static in the last {COUNTS_STALE_S // 60} minutes"
+            )
+        return counts

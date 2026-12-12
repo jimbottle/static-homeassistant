@@ -4,8 +4,8 @@ from __future__ import annotations
 
 DOMAIN = "static_radio"
 
-# What a listener sees in Home Assistant. "unofficial" stays in it: Static
-# agreed to this build on that condition.
+# What a listener sees in Home Assistant. "unofficial" stays in it: Static's
+# developer guide asks every player to call itself unofficial.
 TITLE = "Static Radio (unofficial)"
 
 # Credited and linked wherever the integration introduces itself.

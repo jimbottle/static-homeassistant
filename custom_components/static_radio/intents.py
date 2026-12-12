@@ -7,9 +7,9 @@ Four intents tune the speaker that was spoken to (tune.py does the work):
 - StaticNext and StaticPrevious move one place along the dial, which is a
   circle: next from the last station is the first.
 
-Each answers with the station's name as Static writes it, which is the
-owner's rule for every change of station. The stream then opens without
-saying it a second time.
+Each answers with the station's name as Static writes it: every change of
+station is announced (tuner.py). The stream then opens without saying it a
+second time.
 
 Four more answer questions and touch no audio:
 
@@ -19,18 +19,17 @@ Four more answer questions and touch no audio:
   the show has a Support link when it does.
 - StaticSupportLink gives the show's Support link: spoken in a form that can
   be said aloud, and attached in full for an assistant that shows text.
-
 - StaticSendSupportLink sends that link to the phone chosen on the Configure
   screen, as a notification that opens the show's Support page, and says so.
   With no phone chosen it reads the link out instead.
 
-A question that names no station is about the one the speaker spoken to is
-tuned to.
+A question that names no station is about the station the speaker that was
+spoken to is tuned to.
 
-The three about a show also return the episode's page and the Support link as whole addresses in
-the response's slots (episode_url, support_url). That is the part of a reply
-an assistant with a language model receives, so it can pass on the real link
-and not the shortened one that is spoken.
+The three about a show also return the episode's page and the Support link as
+whole addresses in the response's slots (episode_url, support_url). That is the
+part of a reply an assistant with a language model receives, so it can pass on
+the real link and not the shortened one that is spoken.
 
 Static asks that the Support link be shown wherever now-playing is shown. A
 speaker has no screen, so this is how the link reaches a listener who asks,
@@ -43,6 +42,7 @@ mark. The sentences that reach these intents are in sentences/en.yaml.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,7 +56,7 @@ from .const import CONF_NOTIFY_SERVICE, DOMAIN
 from .coordinator import StaticCoordinator
 from .feed import support_links
 from .schedule import Episode, Station
-from .tune import TuneError, async_tune, speaker_for, tuned_station
+from .tune import NOT_SET_UP, TuneError, async_tune, speaker_spoken_to, tuned_station
 from .tuner import find_station, stations_reply, tuned_reply
 
 INTENT_PLAY = "StaticPlay"
@@ -70,6 +70,15 @@ INTENT_STATIONS = "StaticStations"
 
 SLOT_STATION = "station"
 _SCHEMES = ("https://", "http://")
+
+TITLE_MAX_CHARS = 120  # longest show name or episode title said, in characters
+# What ends a sentence or a clause inside a title, with the spaces and commas
+# around it: a question or exclamation mark, a separator, an ellipsis, or a
+# period after two lowercase letters ("Live Well. Be Wise"; "Richard D. Wolff"
+# and "St. Louis" keep theirs).
+_BREAK = re.compile(r"[\s,]*(?:(?:[?!¿¡‽\uff1f\uff01|•…]|\.{2,}|(?<=[a-z]{2})\.(?=\s))[\s,]*)+")
+# Left off the end of a title, which is followed by a comma or the period.
+_ENDS = " ,.:;-\u2013\u2014"
 
 
 @callback
@@ -86,7 +95,12 @@ def async_setup_intents(hass: HomeAssistant) -> None:
 
 
 def spoken_link(url: str) -> str:
-    """A web address as someone would read it out: no scheme, no www, no trailing slash."""
+    """A web address as someone would read it out: no scheme, no www, no trailing slash.
+
+    The query and fragment are left out too: tracking codes after a "?" are
+    no use read aloud, and the whole address is in the response's slots.
+    """
+    url = re.split(r"[?#]", url, maxsplit=1)[0]
     for scheme in _SCHEMES:
         if url.lower().startswith(scheme):
             url = url[len(scheme) :]
@@ -102,8 +116,24 @@ def _web(url: str) -> str | None:
 
 
 def _plain(text: str) -> str:
-    """A title with the punctuation at its end removed, so the reply can end in a period."""
-    return text.strip().rstrip(".?!:;, ")
+    """A title made to sit inside a one-sentence reply that ends in a period.
+
+    Shows write their own titles, so one can hold several sentences, a
+    question, a "|" between parts, or hundreds of characters. Each break
+    becomes a comma, the title loses the punctuation at its ends, and a long
+    one is cut at a word.
+    """
+    text = _BREAK.sub(", ", " ".join(text.split())).lstrip(" ,").rstrip(_ENDS)
+    if len(text) > TITLE_MAX_CHARS:
+        cut = text[: TITLE_MAX_CHARS + 1]
+        cut = cut.rsplit(" ", 1)[0] if " " in cut else cut[:TITLE_MAX_CHARS]
+        text = cut.rstrip(_ENDS)
+    return text
+
+
+def _show(episode: Episode) -> str:
+    """The show's name, as said in a reply."""
+    return _plain(episode.feed_title) or "This show"
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +146,7 @@ class _OnAir:
 
 
 class _StaticHandler(intent.IntentHandler):
-    """Shared by both intents: find the station, then what is live on it."""
+    """Shared by the three that answer: find the station, then what is live on it."""
 
     @property
     def slot_schema(self) -> dict[Any, Any]:
@@ -144,7 +174,7 @@ class _StaticHandler(intent.IntentHandler):
         slots = self.async_validate_slots(intent_obj.slots)
         loaded = hass.config_entries.async_loaded_entries(DOMAIN)
         if not loaded:
-            return "Static Radio is not set up."
+            return NOT_SET_UP
         coordinator: StaticCoordinator = loaded[0].runtime_data
 
         said = slots.get(SLOT_STATION, {}).get("value")
@@ -156,7 +186,7 @@ class _StaticHandler(intent.IntentHandler):
         else:
             # No station named: the one this speaker is tuned to, if it can be told.
             try:
-                station = tuned_station(hass, speaker_for(hass, intent_obj.device_id))
+                station = tuned_station(hass, speaker_spoken_to(intent_obj, on_static=True))
             except TuneError:
                 station = None
             if station is None:
@@ -185,7 +215,8 @@ class _TuneHandler(intent.IntentHandler):
         said = slots.get(SLOT_STATION, {}).get("value")
         response: intent.IntentResponse = intent_obj.create_response()
         try:
-            speaker = speaker_for(hass, intent_obj.device_id)
+            # Next and previous move what is already playing; play and tune start sound.
+            speaker = speaker_spoken_to(intent_obj, on_static=self.by != 0)
             # The reply names the station, so the stream does not say it again.
             station = await async_tune(
                 hass, speaker, name=str(said) if said else None, by=self.by, say=False
@@ -249,7 +280,7 @@ class StationsHandler(intent.IntentHandler):
         response: intent.IntentResponse = intent_obj.create_response()
         loaded = intent_obj.hass.config_entries.async_loaded_entries(DOMAIN)
         if not loaded:
-            response.async_set_speech("Static Radio is not set up.")
+            response.async_set_speech(NOT_SET_UP)
             return response
         coordinator: StaticCoordinator = loaded[0].runtime_data
         response.async_set_speech(stations_reply(coordinator.data.stations))
@@ -277,9 +308,10 @@ class WhatsOnHandler(_StaticHandler):
             return self._reply(
                 intent_obj, f"Static {name} is playing a community bulletin.", on_air
             )
-        sentence = f"Static {name} is playing {_plain(episode.feed_title)}"
-        if title := _plain(episode.title):
-            sentence += f", {title}"
+        playing = ", ".join(
+            part for part in (_plain(episode.feed_title), _plain(episode.title)) if part
+        )
+        sentence = f"Static {name} is playing {playing or 'a show with no title'}"
         if on_air.support_url:
             sentence += ", and the show has a Support link"
         return self._reply(intent_obj, sentence + ".", on_air)
@@ -307,7 +339,7 @@ class SupportLinkHandler(_StaticHandler):
                 f"Static {name} is playing a community bulletin, which has no Support link.",
                 on_air,
             )
-        show = _plain(on_air.episode.feed_title)
+        show = _show(on_air.episode)
         if on_air.support_url is None:
             return self._reply(intent_obj, f"{show} has no Support link.", on_air)
         response = self._reply(
@@ -339,7 +371,7 @@ class SendSupportLinkHandler(_StaticHandler):
                 f"Static {name} is playing a community bulletin, which has no Support link.",
                 on_air,
             )
-        show = _plain(on_air.episode.feed_title)
+        show = _show(on_air.episode)
         link = on_air.support_url
         if link is None:
             return self._reply(intent_obj, f"{show} has no Support link.", on_air)

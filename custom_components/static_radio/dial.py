@@ -19,6 +19,12 @@ press" event. This file turns those two facts into a tuning dial:
   to be longer than that.
 - A device with no announcements of its own cannot say the name early. Its
   station is loaded after REST_S, and the stream opens with the name.
+- A name the device could not say, because it was busy with another
+  announcement or a voice request, is tried again on the next click. If the
+  dial rests on that station instead, the stream opens with its name.
+- A station chosen another way while the dial is turned, by voice or on the
+  dashboard, stands: no load the dial was waiting to make follows it, and the
+  next click starts from that station.
 - Static's dial is a circle, so a turn on from the last station comes round
   to the first, and a turn back from the first to the last. A turn that
   comes all the way round to where it began says that station's name again.
@@ -34,25 +40,35 @@ way that crosses the volume being put back.
 
 The volume kept is the one the speaker had when the dial was armed. It moves
 only when somebody sets the volume, or on a change too big to be drift: the
-reference speaker's volume crept by 0.01 around announcements, and following
-that walked the volume up. A change that lands exactly on 0 or 1 is a click
-against the end of the range, however small, and never a volume to keep:
-keeping 0 left the reference speaker muted.
+reference speaker's volume creeps by 0.01 around announcements, and following
+that would walk the volume up. A change that lands exactly on 0 or 1 is a
+click against the end of the range, however small, and never a volume to
+keep: keeping 0 would leave the speaker muted.
 
 The volume is put back through the speaker chosen on the Configure screen and
-not through the device's own player, which a home may keep hands off.
+not through the device's own player, which a home may keep hands off. If the
+device reports a click in the same update as the volume being put back, Home
+Assistant sees no change and the click is lost; so when the dial goes back to
+volume with a put back never seen to land, it puts the volume back once more.
 
 A speaker flashed with the custom firmware overlay in esphome/ needs none of
 the above. Its "Button press" entity reports each click as a dial_clockwise
 or dial_anticlockwise event, and the volume is never touched. For such a
 speaker this file:
 
-- takes each of those events as one click, with no double press first;
+- takes each of those events as one click, with no double press first. Home
+  Assistant stamps an event to the millisecond, so a second click in the same
+  millisecond writes the same state again and is seen only as a state
+  report. A button that drops off the network and comes back shows its last
+  event again, which is not a click;
 - turns the device's "Static dial" switch on while Static plays on the
   speaker and off when it stops, so that the dial is the volume dial for
-  everything else;
+  everything else. The device can answer a request late, after the dial has
+  read its old state again, so each answer to one of the dial's requests is
+  checked against what is wanted by then;
 - keeps the device's "Static dial station" number at the dial's place, which
-  the firmware shows as one lit LED of its ring while the dial is turned.
+  the firmware shows as one lit LED of its ring while the dial is turned. A
+  place past the number's highest value has no LED, and is sent as 0.
 """
 
 from __future__ import annotations
@@ -67,15 +83,21 @@ from typing import TYPE_CHECKING
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     CALLBACK_TYPE,
+    Context,
     Event,
     EventStateChangedData,
+    EventStateReportedData,
     HomeAssistant,
     State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_state_report_event,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_DIALS, CONF_SPEAKERS, DOMAIN
@@ -92,6 +114,7 @@ REST_S = 0.3  # with no early name: the dial has stopped when no click has come 
 SAY_REST_S = 0.12  # a name is said once no click has come for this long, so a flick says one
 TUNE_REST_S = 2.0  # with the name said early: load the station after this long at rest
 PRESS_FRESH_S = 10.0  # a press older than this is one remembered from before a restart
+BURST_S = 0.05  # a state report this soon after the click's stamp is a click in the same ms
 STEP = 0.05  # the volume change of one click, of a full range of 1
 TUNE_LIMIT_S = 30.0  # a load takes 2 to 3 s (measured); one still going after this is given up
 STEP_SLACK = 0.006  # a player that keeps whole percents rounds a step by up to this
@@ -180,20 +203,29 @@ class Dial:
         self._home: float | None = None  # the volume to keep, as it was when armed
         self._putting_back = False
         self._target: Station | None = None  # the station the dial is on, while armed
+        self._from: str | None = None  # the station id the dial started from or last loaded
+        self._loading: str | None = None  # the station id the dial is loading right now
         self._tuning = asyncio.Lock()  # held while a station the dial chose is loading
         self._said: str | None = None  # the station id last said aloud
         self._saying = False
         self._say_rest: CALLBACK_TYPE | None = None
         self._tune_rest: CALLBACK_TYPE | None = None
+        self._disarm: CALLBACK_TYPE | None = None  # when the dial goes back to volume
+        pressed = hass.states.get(button)
+        self._last_press = pressed.state if pressed is not None else None  # its stamp
         self._clicked_until = 0.0  # custom firmware: the dial keeps its place until then
+        self._asked: dict[str, str] = {}  # the context id of the dial's last request, by entity
         self._switch = _firmware_entity(hass, button, "switch", FIRMWARE_SWITCH)
         self._place = _firmware_entity(hass, button, "number", FIRMWARE_PLACE)
+        self._selector = selector
         self._unwatch = [
-            async_track_state_change_event(hass, list({button, self._volume_player}), self._changed)
+            async_track_state_change_event(
+                hass, list({button, self._volume_player}), self._changed
+            ),
+            async_track_state_report_event(hass, button, self._reported),
         ]
         if self._switch is not None or self._place is not None:
             watched = [e for e in (selector, self._switch, self._place) if e is not None]
-            self._selector = selector
             self._unwatch.append(
                 async_track_state_change_event(hass, watched, self._firmware_changed)
             )
@@ -204,6 +236,9 @@ class Dial:
         for unwatch in self._unwatch:
             unwatch()
         self._cancel_rests()
+        if self._disarm is not None:
+            self._disarm()
+            self._disarm = None
 
     def _cancel_rests(self) -> None:
         for waiting in (self._say_rest, self._tune_rest):
@@ -221,7 +256,11 @@ class Dial:
         if new is None or new.state in _GONE:
             return
         if event.data["entity_id"] == self._button:
-            if (old is None or new.state != old.state) and self._pressed_just_now(new):
+            # A button back from away shows its last press again, which is not a new one.
+            before = self._last_press if old is None or old.state in _GONE else old.state
+            pressed = new.state != before
+            self._last_press = new.state
+            if pressed and self._pressed_just_now(new):
                 kind = new.attributes.get("event_type")
                 if kind in FIRMWARE_CLICKS:
                     self._clicked(FIRMWARE_CLICKS[kind])
@@ -229,6 +268,21 @@ class Dial:
                     self._arm()  # custom firmware needs no arming: its turns are clicks
         elif old is not None and self.armed and self._home is not None:
             self._volume_changed(old, new)
+
+    @callback
+    def _reported(self, event: Event[EventStateReportedData]) -> None:
+        """The button written again unchanged: a click in the same millisecond as the last."""
+        press = event.data["new_state"]
+        kind = press.attributes.get("event_type")
+        if kind not in FIRMWARE_CLICKS:
+            return
+        try:
+            at = dt_util.as_utc(datetime.fromisoformat(press.state))
+        except ValueError:
+            return
+        # A write well after the stamp is the entity writing its last event again.
+        if abs(event.data["last_reported"] - at) <= timedelta(seconds=BURST_S):
+            self._clicked(FIRMWARE_CLICKS[kind])
 
     @staticmethod
     def _pressed_just_now(press: State) -> bool:
@@ -264,7 +318,7 @@ class Dial:
                 self._home = float(now)
                 self._putting_back = False
             return
-        self._armed_until = time.monotonic() + ARMED_S
+        self._keep_armed()
         self._put_back()
         self._turn(clicks)
 
@@ -277,7 +331,24 @@ class Dial:
             self._home = float(volume)
             self._putting_back = False
             self._target = None  # the dial starts from the station the speaker is on
+        self._keep_armed()
+
+    def _keep_armed(self) -> None:
         self._armed_until = time.monotonic() + ARMED_S
+        if self._disarm is not None:
+            self._disarm()
+        self._disarm = async_call_later(self._hass, ARMED_S, self._disarmed)
+
+    @callback
+    def _disarmed(self, _now: object) -> None:
+        """Back to volume: put the volume back once more if that was never seen to land."""
+        self._disarm = None
+        if not self._putting_back or self._home is None:
+            return
+        state = self._hass.states.get(self._volume_player)
+        volume = state.attributes.get("volume_level") if state is not None else None
+        if isinstance(volume, (int, float)) and abs(volume - self._home) > STEP_SLACK:
+            self._put_back()
 
     def _put_back(self) -> None:
         self._putting_back = True
@@ -312,7 +383,13 @@ class Dial:
         old, new = event.data["old_state"], event.data["new_state"]
         if new is None or new.state in _GONE:
             return
-        if event.data["entity_id"] != self._selector and not (old is None or old.state in _GONE):
+        entity_id = event.data["entity_id"]
+        # The device answering a request of the dial's, which may be out of date by
+        # now. A request is answered once; a later write under it is left alone.
+        answer = self._asked.get(entity_id) == new.context.id
+        if answer:
+            del self._asked[entity_id]
+        if entity_id != self._selector and not answer and not (old is None or old.state in _GONE):
             return  # a switch somebody set by hand is left as they set it
         self._follow()
 
@@ -323,14 +400,17 @@ class Dial:
             return
         playing = bool(selector.attributes.get("playing_static"))
         self._ask(self._switch, "switch", "turn_on" if playing else "turn_off", {}, playing)
-        if time.monotonic() >= self._clicked_until:
-            try:
-                # Not loaded_entry: this also runs while the integration is still loading.
-                stations = self._entry.runtime_data.data.stations
-                current = tuned_station(self._hass, self._speaker)
-            except TuneError:
-                return
-            self._show(stations, current)
+        try:
+            # Not loaded_entry: this also runs while the integration is still loading.
+            stations = self._entry.runtime_data.data.stations
+            current = tuned_station(self._hass, self._speaker)
+        except TuneError:
+            return
+        if time.monotonic() < self._clicked_until:
+            if not self._tuned_elsewhere(current):
+                return  # the device shows the dial's own place while it is turned
+            self._target = None
+        self._show(stations, current)
 
     def _show(self, stations: Sequence[Station], station: Station | None) -> None:
         """Tell the device where the dial is: 1 for the first station, 0 for nowhere."""
@@ -338,26 +418,38 @@ class Dial:
         if station is not None:
             ids = [st.station_id for st in stations]
             place = ids.index(station.station_id) + 1 if station.station_id in ids else 0
+        number = self._hass.states.get(self._place) if self._place is not None else None
+        top = number.attributes.get("max") if number is not None else None
+        if isinstance(top, (int, float)) and place > top:
+            place = 0  # past the last LED of the ring
         self._ask(self._place, "number", "set_value", {"value": place}, place)
 
     def _ask(
         self, entity_id: str | None, domain: str, action: str, data: dict[str, object], want: object
     ) -> None:
         """Ask the device for a state it is not already in. Nothing is asked of one that is away."""
-        state = self._hass.states.get(entity_id) if entity_id is not None else None
+        if entity_id is None:
+            return
+        state = self._hass.states.get(entity_id)
         if state is None or state.state in _GONE:
             return
         now: object = state.state == "on" if domain == "switch" else _number(state.state)
         if now == want:
             return
+        context = Context()  # the device's answer carries it
+        self._asked[entity_id] = context.id
         self._hass.async_create_task(
-            self._call(domain, action, {ATTR_ENTITY_ID: entity_id, **data}),
+            self._call(domain, action, {ATTR_ENTITY_ID: entity_id, **data}, context),
             f"static_radio dial {action} {self._speaker}",
         )
 
-    async def _call(self, domain: str, action: str, data: dict[str, object]) -> None:
+    async def _call(
+        self, domain: str, action: str, data: dict[str, object], context: Context
+    ) -> None:
         try:
-            await self._hass.services.async_call(domain, action, data, blocking=True)
+            await self._hass.services.async_call(
+                domain, action, data, blocking=True, context=context
+            )
         except HomeAssistantError as err:
             _LOGGER.warning("The dial of %s could not %s: %s", self._speaker, action, err)
 
@@ -373,12 +465,14 @@ class Dial:
             return
         if not stations:
             return
+        if self._tuned_elsewhere(current):
+            self._target = None
         on = self._target
         if on is None:
             # The first click since the dial was armed starts from the speaker's
             # station. Later ones start from where the dial is, which a station
             # still being loaded has not caught up with.
-            self._said = current.station_id if current is not None else None
+            self._from = self._said = current.station_id if current is not None else None
             on, clicks = (current, clicks) if current is not None else (stations[0], 0)
         index = next((i for i, st in enumerate(stations) if st.station_id == on.station_id), 0)
         self._target = stations[(index + clicks) % len(stations)]
@@ -391,6 +485,18 @@ class Dial:
         else:
             self._say_rest = async_call_later(self._hass, SAY_REST_S, self._say_now)
             self._tune_rest = async_call_later(self._hass, TUNE_REST_S, self._rested)
+
+    def _tuned_elsewhere(self, current: Station | None) -> bool:
+        """Whether the speaker was tuned another way while the dial is being turned.
+
+        Until a load the dial asked for finishes, the speaker stays on the
+        station the dial started from or last loaded, or reaches the one being
+        loaded. Any other station was chosen by voice, on the dashboard or by
+        an automation.
+        """
+        if self._target is None or current is None:
+            return False
+        return current.station_id not in (self._from, self._loading, self._target.station_id)
 
     @callback
     def _say_now(self, _now: object) -> None:
@@ -415,8 +521,11 @@ class Dial:
                     blocking=True,
                 )
         except HomeAssistantError as err:
+            # The satellite is busy with another announcement or a voice
+            # request. The next click tries again; a station the dial rests on
+            # unsaid opens with its name.
             _LOGGER.warning("The dial could not say a station on %s: %s", self._speaker, err)
-            self._announcer = None  # the stream says the name from now on
+            self._said = None
         finally:
             self._saying = False
 
@@ -440,17 +549,25 @@ class Dial:
                 return  # the dial has moved on, and that turn has its own load
             try:
                 current = tuned_station(self._hass, self._speaker)
+                if self._tuned_elsewhere(current):
+                    self._target = None  # chosen another way since: that choice stands
+                    return
                 if current is not None and current.station_id == target.station_id:
                     return  # back where it started
                 # A speaker that stops answering must not hold the dial for good.
-                async with asyncio.timeout(TUNE_LIMIT_S):
-                    await async_tune(
-                        self._hass,
-                        self._speaker,
-                        name=target.display_name,
-                        # The name has been said already when the device says names itself.
-                        say=self._announcer is None,
-                    )
+                self._loading = target.station_id
+                try:
+                    async with asyncio.timeout(TUNE_LIMIT_S):
+                        await async_tune(
+                            self._hass,
+                            self._speaker,
+                            name=target.display_name,
+                            # Unless the device has said the name already.
+                            say=self._announcer is None or self._said != target.station_id,
+                        )
+                finally:
+                    self._loading = None
+                self._from = target.station_id
             except TimeoutError:
                 _LOGGER.warning(
                     "The dial gave up on tuning %s after %.0f s", self._speaker, TUNE_LIMIT_S
