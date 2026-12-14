@@ -8,10 +8,12 @@ Flashing the overlay in [`esphome/static-dial.yaml`](../esphome/static-dial.yaml
 gives the dial the full experience. This page says what changes, how to
 install it, how to go back, and what has been tried.
 
-**Status: checked by hand on the reference speaker, 2026-11-20.** The dial
-tuned with each station's name said and its LED lit, round the whole dial,
-and a held turn changed the volume with the volume shown (see
-[Tried so far](#tried-so-far)). The way back to stock has not been tried.
+**Status: checked by hand on the reference speaker on the 26.9.0 base,
+2026-11-20.** The dial tuned with each station's name said and its LED lit,
+round the whole dial, and a held turn changed the volume with the volume shown
+(see [Tried so far](#tried-so-far)). The overlay has since moved to the 26.11.0
+beta, and the dial on that build has not been checked by hand yet. Nor has the
+way back to stock.
 
 ## What changes
 
@@ -62,9 +64,9 @@ lights whole under a held button.
    until it is flashed again over USB (step 3, with the device's USB port in
    place of its address).
 2. Compile, from the `esphome/` folder:
-   `uvx esphome==2026.6.0 compile static-dial.yaml`
+   `uvx esphome==2026.11.0b4 compile static-dial.yaml`
 3. Flash over the network, with the device on stock firmware and on Wi-Fi:
-   `uvx esphome==2026.6.0 upload static-dial.yaml --device <the device's address>`
+   `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <the device's address>`
 4. In Home Assistant, the device shows "Static dial", "Static dial: hold to
    tune" and "Static dial station". If the integration's Configure screen
    already has the speaker's "Button press" entity, reload the integration.
@@ -77,7 +79,7 @@ lights whole under a held button.
 - **Over the network:** download `home-assistant-voice-esp32s3.ota.bin` from
   the stock release at
   <https://github.com/esphome/home-assistant-voice-pe/releases> and send it
-  with `uvx esphome==2026.6.0 upload static-dial.yaml --device <address> --file <the image>`.
+  with `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <address> --file <the image>`.
 
 Then remove the three "Static dial" entities Home Assistant no longer finds,
 and reload the integration: until then the double press does nothing. The
@@ -101,3 +103,16 @@ until it is removed.
 | The wake word and a spoken request | Verified 2026-11-20 |
 | "Static dial: hold to tune", timers and the mute switch | Not yet |
 | Going back to stock, by USB and over the network | Not yet |
+| Rebased on the 26.11.0 beta (wake word audio for Home Assistant 2026.12's second opinion), built with ESPHome 2026.11.0b4 | Done 2026-12-11: 2,871,167 bytes, 35.3 % of flash, 43.0 % of RAM; `wake_word_audio` buffer 1500 ms in the config |
+| 26.11.0 overlay flashed over the network | Done 2026-12-11. Name, key, wake word settings and the three dial entities kept; the new timer list entity appeared |
+| The dial on the 26.11.0 overlay | Not yet |
+
+The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11. That beta is the
+firmware Home Assistant 2026.12's Labs "Next-generation voice" needs. To go back to the stable base,
+set the package ref to `26.9.0`, the voice_kit ref to `2644f4c794271d735d182ca7ebf899ed46164f4e`,
+and build and upload with `esphome==2026.6.0`.
+
+The 26.11.0 tag points to `c16a4d010f39b06e6b14ef9aea85e2f5f280e20a` (2026-11-13), and its
+`.github/workflows/build.yml` builds with `esphome-version: 2026.11.0b4`. Its dial turns
+(`on_clockwise`, `on_anticlockwise`) and `control_leds_center_button_touched` are the same as
+26.9.0's, so the overlay's copies of them stand. Checked 2026-12-12.

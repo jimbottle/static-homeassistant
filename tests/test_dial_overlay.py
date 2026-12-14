@@ -1,7 +1,7 @@
 """Checks on the ESPHome dial overlay, read as YAML with no ESPHome installed.
 
 `esphome/static-dial.yaml` changes the stock Voice PE firmware as little as it
-can, so that it stays a small file on top of a 1,900-line one. These tests
+can, so that it stays a small file on top of a 2,000-line one. These tests
 hold it to that: it is pinned to the stock release, it extends five stock ids
 and uses ten more by name (STOCK_IDS_USED, which a move to a new stock release
 checks one by one), it boots with stock behaviour, and it keeps Wi-Fi details
@@ -19,9 +19,9 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 OVERLAY = REPO / "esphome" / "static-dial.yaml"
 
-STOCK_RELEASE = "26.9.0"
-# The commit the 26.9.0 tag points to (docs/measurements.md).
-STOCK_COMMIT = "2644f4c794271d735d182ca7ebf899ed46164f4e"
+STOCK_RELEASE = "26.11.0"
+# The commit the 26.11.0 tag points to (docs/dial-firmware.md).
+STOCK_COMMIT = "c16a4d010f39b06e6b14ef9aea85e2f5f280e20a"
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ def test_voice_kit_is_pinned_to_the_release_commit() -> None:
 
 
 def test_build_command_names_the_release_that_built_the_stock_image() -> None:
-    assert "esphome==2026.6.0 compile" in OVERLAY.read_text(encoding="utf-8")
+    assert "esphome==2026.11.0b4 compile" in OVERLAY.read_text(encoding="utf-8")
 
 
 def test_reaches_into_stock_by_five_ids_only() -> None:

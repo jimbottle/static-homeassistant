@@ -78,7 +78,7 @@ because the speaker fetches its stream from Home Assistant.
 |---|---|
 | Home Assistant Core | 2026.7.2 (Python 3.14.6, ffmpeg 8.1) |
 | Music Assistant | 2.10.8 |
-| Speaker | Home Assistant Voice Preview Edition, stock firmware 26.9.0 (ESPHome 2026.6.0) |
+| Speaker | Home Assistant Voice Preview Edition, stock firmware 26.9.0 (ESPHome 2026.6.0); the dial overlay also builds on the 26.11.0 beta (ESPHome 2026.11.0b4) |
 
 Other speakers should work through Music Assistant or as plain media players, but none has
 been tried.
