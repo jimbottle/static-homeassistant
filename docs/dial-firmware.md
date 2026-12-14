@@ -97,6 +97,7 @@ until it is removed.
 | A plain turn tunes: each name said, one LED per station, the station stopped on loaded | Verified 2026-11-20 |
 | On from the last station round to the first, by the dial and by "next Static station" | Verified 2026-11-20 |
 | A held turn changes the volume and the ring shows the volume | Verified 2026-11-20 |
+| Letting go of the button after a held turn, with Static playing, is not taken as a press: no click to stop Static, no long press | Not yet. Before 2026-12-14 the overlay let it through; the fix is in the overlay, not yet tried on the speaker |
 | The wake word and a spoken request | Verified 2026-11-20 |
 | "Static dial: hold to tune", timers and the mute switch | Not yet |
 | Going back to stock, by USB and over the network | Not yet |

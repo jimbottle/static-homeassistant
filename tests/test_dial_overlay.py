@@ -2,10 +2,11 @@
 
 `esphome/static-dial.yaml` changes the stock Voice PE firmware as little as it
 can, so that it stays a small file on top of a 1,900-line one. These tests
-hold it to that: it is pinned to the stock release, it reaches into the stock
-config by five ids only, it boots with stock behaviour, and it keeps Wi-Fi
-details out of the repo. The full compile is run by hand with ESPHome (see the
-file's opening comment); it needs the network and minutes, so it is not here.
+hold it to that: it is pinned to the stock release, it extends five stock ids
+and uses ten more by name (STOCK_IDS_USED, which a move to a new stock release
+checks one by one), it boots with stock behaviour, and it keeps Wi-Fi details
+out of the repo. The full compile is run by hand with ESPHome (see the file's
+opening comment); it needs the network and minutes, so it is not here.
 """
 
 import re
@@ -122,6 +123,33 @@ def test_reaches_into_stock_by_five_ids_only() -> None:
     assert removed_items == []
 
 
+# Stock ids the overlay reads, calls or sets without extending them. Each one
+# must still exist, and mean the same, in a stock release the overlay moves to.
+STOCK_IDS_USED = {
+    "center_button",
+    "control_group_volume",
+    "control_hue",
+    "control_leds",
+    "control_volume",
+    "dial_touched",
+    "disable_buttons",
+    "group_volume_changed",  # keeps the button's press actions back
+    "led_ring",
+    "sendspin_group_media_player",
+}
+
+
+def test_uses_only_the_listed_stock_ids_by_name() -> None:
+    lines = OVERLAY.read_text(encoding="utf-8").splitlines()
+    body = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+    named = set(re.findall(r"\bid\((\w+)\)", body))
+    named |= set(re.findall(r"\bid: (\w+)", body))
+    named |= set(re.findall(r"(?:script\.execute|script\.stop|is_on|is_off): (\w+)", body))
+    extended = set(re.findall(r"!extend (\w+)", body))
+    own = {item_id for item_id in _ids(_load()) if isinstance(item_id, str)}
+    assert named - extended - own == STOCK_IDS_USED
+
+
 def test_replaces_only_the_dial_actions() -> None:
     first, second = _load()["sensor"]
     assert first["on_clockwise"] == Tagged("!remove", None)
@@ -138,6 +166,7 @@ def test_new_ids_are_static_ones() -> None:
         "static_dial",
         "static_dial_hold_to_tune",
         "static_dial_turn",
+        "static_dial_held",
         "static_dial_show",
         "static_dial_station",
         "static_tuning",
@@ -224,3 +253,23 @@ def test_a_held_turn_shows_what_it_did_only_while_the_static_dial_is_on() -> Non
     assert step["if"]["then"] == [{"script.execute": "control_leds_dial_touched"}]
     (stock,) = step["if"]["else"]
     assert stock["light.turn_on"]["effect"] == "Center Button Touched"
+
+
+def test_letting_go_after_a_held_turn_is_not_a_press() -> None:
+    # The stock click stops the music and the stock long press sends an event,
+    # unless group_volume_changed (or color_changed) is set when they fire. A
+    # click fires 0.25 s after the button is let go, so the flag outlasts that.
+    scripts = {s["id"]: s for s in _load()["script"] if isinstance(s["id"], str)}
+    (step,) = scripts["static_dial_turn"]["then"]
+    assert step["if"]["condition"] == {"switch.is_on": "static_dial"}
+    held_check = step["if"]["then"][0]["if"]
+    assert held_check["condition"] == {"binary_sensor.is_on": "center_button"}
+    assert held_check["then"] == [{"script.execute": "static_dial_held"}]
+    held = scripts["static_dial_held"]
+    assert held["mode"] == "restart"
+    assert held["then"] == [
+        {"lambda": "id(group_volume_changed) = true;"},
+        {"wait_until": {"binary_sensor.is_off": "center_button"}},
+        {"delay": "500ms"},
+        {"lambda": "id(group_volume_changed) = false;"},
+    ]
