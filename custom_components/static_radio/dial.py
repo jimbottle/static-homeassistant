@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -122,8 +123,8 @@ DRIFT = 0.02  # a change smaller than this that is not a step is the device, not
 ARM_PRESS = "double_press"  # the button event that arms the dial
 # The custom firmware's events for one click of the dial, and which way it went.
 FIRMWARE_CLICKS = {"dial_clockwise": 1, "dial_anticlockwise": -1}
-FIRMWARE_SWITCH = "static_dial"  # the end of the unique id of the firmware's switch
-FIRMWARE_PLACE = "static_dial_station"  # and of the number its LED ring shows
+FIRMWARE_SWITCH = "static_dial"  # the firmware switch's object id (see _esphome_key)
+FIRMWARE_PLACE = "static_dial_station"  # and that of the number its LED ring shows
 
 _GONE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
@@ -147,12 +148,23 @@ def _on_device(hass: HomeAssistant, button: str, domain: str) -> list[str]:
     )
 
 
+def _esphome_key(unique_id: str) -> str:
+    """The end of an ESPHome entity's unique id, written as an object id.
+
+    Home Assistant's ESPHome integration ended a unique id in the entity's
+    object id ('<mac>-switch-static_dial'), and since 2026.11 ends it in the
+    entity's name ('<mac>/0/switch/Static dial'). Both give 'static_dial'.
+    """
+    tail = unique_id.rsplit("/", 1)[-1] if "/" in unique_id else unique_id.rsplit("-", 1)[-1]
+    return re.sub(r"[^a-z0-9_]", "", tail.lower().replace(" ", "_"))
+
+
 def _firmware_entity(hass: HomeAssistant, button: str, domain: str, key: str) -> str | None:
     """An entity the custom firmware adds to the button's device, if it runs there."""
     entities = er.async_get(hass)
     for entity_id in _on_device(hass, button, domain):
         known = entities.async_get(entity_id)
-        if known is not None and known.unique_id.endswith(key):
+        if known is not None and _esphome_key(known.unique_id) == key:
             return entity_id
     return None
 
