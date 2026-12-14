@@ -49,6 +49,21 @@ BUTTON = "event.kitchen_puck_button_press"
 VOICE = "assist_satellite.kitchen_puck_assist_satellite"  # what says a name at once
 SWITCH = "switch.kitchen_puck_static_dial"  # added by the custom firmware
 PLACE = "number.kitchen_puck_static_dial_station"  # the place its LED ring shows
+HOLD = "switch.kitchen_puck_static_dial_hold_to_tune"  # its other switch, never the dial's
+# The firmware entities' unique ids as Home Assistant's ESPHome integration
+# writes them: ending in the entity's name since 2026.11, in its object id before.
+FIRMWARE_IDS = {
+    "name": {
+        SWITCH: "20:F8:3B:00:00:01/0/switch/Static dial",
+        PLACE: "20:F8:3B:00:00:01/0/number/Static dial station",
+        HOLD: "20:F8:3B:00:00:01/0/switch/Static dial: hold to tune",
+    },
+    "object_id": {
+        SWITCH: "20:f8:3b:00:00:01-switch-static_dial",
+        PLACE: "20:f8:3b:00:00:01-number-static_dial_station",
+        HOLD: "20:f8:3b:00:00:01-switch-static_dial__hold_to_tune",
+    },
+}
 HOME = 0.25  # the volume the speaker is at
 
 
@@ -90,6 +105,7 @@ async def _set_up(
     dial: bool = True,
     voice: bool = False,
     firmware: bool = False,
+    ids: str = "name",
 ) -> MockConfigEntry:
     aioclient_mock.get(SCHEDULE_URL, text=text)
     options = {CONF_SPEAKERS: [SPEAKER], CONF_DIALS: {SPEAKER: BUTTON} if dial else {}}
@@ -101,16 +117,18 @@ async def _set_up(
         config_entry_id=puck.entry_id, identifiers={("esphome", "puck")}
     )
     entities = er.async_get(hass)
-    extra = [*([VOICE] if voice else []), *([SWITCH, PLACE] if firmware else [])]
+    extra = [*([VOICE] if voice else []), *([SWITCH, PLACE, HOLD] if firmware else [])]
     for entity_id in (OWN, BUTTON, *extra):
         domain, name = entity_id.split(".")
+        unique_id = FIRMWARE_IDS[ids].get(entity_id, name)
         entities.async_get_or_create(
-            domain, "esphome", name, suggested_object_id=name, device_id=device.id
+            domain, "esphome", unique_id, suggested_object_id=name, device_id=device.id
         )
     hass.states.async_set(OWN, "idle", {"volume_level": HOME})
     if firmware:
         hass.states.async_set(SWITCH, "off")
         hass.states.async_set(PLACE, "0")
+        hass.states.async_set(HOLD, "off")
     hass.states.async_set(BUTTON, "2026-11-12T17:00:00.000+00:00", {"event_type": "triple_press"})
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -688,10 +706,12 @@ async def test_a_name_the_device_was_too_busy_to_say_is_said_on_the_next_click(
 
 @pytest.fixture
 def device(hass: HomeAssistant) -> None:
-    """A flashed device's switch and number, which take what they are asked for."""
+    """A flashed device's switches and number, which take what they are asked for."""
 
     async def turn(call: ServiceCall) -> None:
-        hass.states.async_set(SWITCH, "on" if call.service == "turn_on" else "off")
+        targets = call.data["entity_id"]
+        for entity_id in [targets] if isinstance(targets, str) else targets:
+            hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
 
     async def set_value(call: ServiceCall) -> None:
         hass.states.async_set(PLACE, str(float(call.data["value"])))
@@ -776,6 +796,30 @@ async def test_custom_firmware_tunes_by_its_dial_only_while_static_plays(
     await _rest(hass, freezer, 60)  # past the time a station is given to start
     await _plays(hass, "playing", "Jazz FM")
     assert _state(hass, SWITCH) == "off"  # the dial is the volume dial for everything else
+
+
+@pytest.mark.parametrize("ids", ["name", "object_id"])
+async def test_custom_firmware_is_found_by_either_form_of_its_unique_id(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    played: list[ServiceCall],
+    device: None,
+    ids: str,
+) -> None:
+    # Home Assistant 2026.11 changed how an ESPHome unique id ends, from the
+    # object id to the name. Matched on the old ending only, the firmware went
+    # unfound and the dial stayed the volume dial.
+    await _plays(hass, "idle", None)
+    await _set_up(hass, aioclient_mock, schedule_text, firmware=True, ids=ids)
+
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static Weird")
+    assert _state(hass, SWITCH) == "on"
+    assert _state(hass, PLACE) == "4.0"
+    assert _state(hass, HOLD) == "off"  # the hold-to-tune switch is not the dial's
 
 
 async def test_custom_firmware_is_shown_the_station_again_when_the_integration_reloads(
