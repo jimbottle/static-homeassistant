@@ -1,7 +1,7 @@
 """The English sentence pack, matched offline with Home Assistant's own matcher.
 
 hassil is the library Home Assistant uses to match what was said against
-sentence files, pinned here to the version Core 2026.7.2 ships. Three things
+sentence files, pinned here to the version Core 2026.12.2 ships. Three things
 are held:
 
 - every phrase the README promises reaches its intent, with the right station;

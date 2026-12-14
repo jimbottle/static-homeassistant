@@ -17,11 +17,11 @@ updates:
     commit-message:
       prefix: build
       include: scope
-    # Pinned to what Home Assistant Core 2026.7.2 ships (see pyproject.toml).
+    # Pinned to what Home Assistant Core 2026.12.2 ships (see pyproject.toml).
     # They move with that release, by hand, never on their own. pytest is
-    # pinned exactly by pytest-homeassistant-custom-component, so a newer one
-    # cannot be locked and the update job fails; it moves with the harness.
+    # pinned exactly by pytest-homeassistant, so a newer one cannot be locked
+    # and the update job fails; it moves with the harness.
     ignore:
-      - dependency-name: pytest-homeassistant-custom-component
+      - dependency-name: pytest-homeassistant
       - dependency-name: hassil
       - dependency-name: pytest
