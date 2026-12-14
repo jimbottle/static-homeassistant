@@ -33,12 +33,16 @@ Static's shared live timeline, start each episode partway through, and show the
 Support link. That has not been designed, so for now the stream is made here
 and handed to Music Assistant as an address.
 
-## A shorter opening
+## A first sound sooner, and closer to live
 
 A stream opens with 3.2 s the speaker can start on while the episode is
-fetched. Music Assistant's source suggests about 2.2 s would do. Shortening it
-needs measuring on the speaker in a quiet room, station by station, and it
-saves about a second of a first tune.
+fetched. Shorter openings were measured on the speaker in a quiet room in
+November 2026: from 3.2 s down to the length of the spoken station name,
+neither the name nor the programme arrived measurably sooner, so the opening
+stays 3.2 s. What changes from one tune to the next, by about 1.5 s, is when
+the speaker itself starts to play, and no lead setting can make up for that.
+Doing better would mean learning when the player actually started, which the
+integration cannot see today.
 
 ## A better dial on stock firmware
 

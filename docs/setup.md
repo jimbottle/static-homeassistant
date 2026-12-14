@@ -5,9 +5,11 @@ whether that has been seen working by hand. "Verified" means a person did the
 step on the reference install and saw the result; a passing test alone is
 recorded as "tests only". Update the last column whenever a step is tried.
 
-Reference install: Home Assistant Core 2026.7.2, Music Assistant 2.10.8, one
-Home Assistant Voice Preview Edition on stock firmware 26.9.0, played through
-its Music Assistant player.
+Reference install, when these steps were tried in November 2026: Home
+Assistant Core 2026.7.2, Music Assistant 2.10.8, one Home Assistant Voice
+Preview Edition on stock firmware 26.9.0, played through its Music Assistant
+player. Since December it runs Core 2026.12.2 and Music Assistant 2.10.16; a
+row tried again since then says so.
 
 ## Install
 

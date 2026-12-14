@@ -55,17 +55,18 @@ scripts/verify.sh            # ruff, format, mypy strict, pytest
 `scripts/verify.sh` is the same gate CI runs. If a test fails in a way that
 makes no sense, check the interpreter first (`uv run python -V`).
 
-Python 3.14 and Home Assistant Core 2026.7.2 are what this is built and
-tested against. Use the standard library and what Home Assistant ships
+Python 3.14 and Home Assistant Core 2026.12.2 are what this is built and
+tested against, with Home Assistant's own `pytest-homeassistant` harness at
+the same version. Use the standard library and what Home Assistant ships
 (ffmpeg included); open an issue before adding any other dependency.
 
 The stream tests run real ffmpeg on generated tones, so ffmpeg must be on
 your path. ffmpeg and Python releases have behaved differently here. CI runs
 on GitHub's `ubuntu-latest` runner with ffmpeg from its packages (in
 November 2026 that was Ubuntu 26.04, ffmpeg 8.0 and Python 3.14.4), and Home
-Assistant 2026.7.2 runs Python 3.14.6. Run stream changes on those too, for
-example
-`uv run --isolated --python 3.14.6 --only-group pure pytest tests/test_station_audio.py`,
+Assistant 2026.12.2 runs Python 3.14.10 with ffmpeg 8.1. Run stream changes
+on those too, for example
+`uv run --isolated --python 3.14.4 --only-group pure pytest tests/test_station_audio.py`,
 or in an `ubuntu:26.04` container.
 
 `tools/deploy-dev.sh` copies the integration to a development Home Assistant
