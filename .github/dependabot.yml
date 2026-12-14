@@ -10,6 +10,13 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+    # hassfest has no release tags, so ci.yml pins it to a commit on its
+    # master. Dependabot would title that update with both 40-character
+    # commits, far past the pr-title limit, and leave the pin's date comment
+    # stale. It is moved by hand instead, with the Home Assistant release
+    # this repo builds against.
+    ignore:
+      - dependency-name: home-assistant/actions/hassfest
   - package-ecosystem: uv
     directory: /
     schedule:
