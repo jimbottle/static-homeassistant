@@ -8,10 +8,12 @@ Flashing the overlay in [`esphome/static-dial.yaml`](../esphome/static-dial.yaml
 gives the dial the full experience. This page says what changes, how to
 install it, how to go back, and what has been tried.
 
-**Status: checked by hand on the reference speaker, 2026-11-20.** The dial
-tuned with each station's name said and its LED lit, round the whole dial,
-and a held turn changed the volume with the volume shown (see
-[Tried so far](#tried-so-far)). The way back to stock has not been tried.
+**Status: checked by hand on the reference speaker on the 26.9.0 base,
+2026-11-20.** The dial tuned with each station's name said and its LED lit,
+round the whole dial, and a held turn changed the volume with the volume shown
+(see [Tried so far](#tried-so-far)). The overlay has since moved to the 26.11.0
+beta, and the dial on that build has not been checked by hand yet. Nor has the
+way back to stock.
 
 ## What changes
 

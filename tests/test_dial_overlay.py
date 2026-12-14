@@ -1,7 +1,7 @@
 """Checks on the ESPHome dial overlay, read as YAML with no ESPHome installed.
 
 `esphome/static-dial.yaml` changes the stock Voice PE firmware as little as it
-can, so that it stays a small file on top of a 1,900-line one. These tests
+can, so that it stays a small file on top of a 2,000-line one. These tests
 hold it to that: it is pinned to the stock release, it extends five stock ids
 and uses ten more by name (STOCK_IDS_USED, which a move to a new stock release
 checks one by one), it boots with stock behaviour, and it keeps Wi-Fi details
