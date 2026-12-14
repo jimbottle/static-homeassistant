@@ -8,8 +8,10 @@
 # Static plays on this speaker), a plain turn fires a dial_clockwise or
 # dial_anticlockwise event on the stock "Button press" event entity and a turn
 # with the button held steps the volume, as on Static's Chumby port. "Static
-# dial: hold to tune" swaps the two. With "Static dial" off, which is how it
-# boots, every turn runs the stock firmware's own dial actions, unchanged.
+# dial: hold to tune" swaps the two. Either way, letting go of the button after
+# a held turn is not taken for a press of it, as on stock firmware. With
+# "Static dial" off, which is how it boots, every turn runs the stock
+# firmware's own dial actions, unchanged.
 #
 # A turn that tunes lights one LED of the ring for the station the dial is on,
 # counted from where the volume display starts. The integration keeps the
@@ -141,6 +143,21 @@ script:
                 brightness: !lambda return min ( max( id(led_ring).current_values.get_brightness() , 0.2f ) + 0.1f , 1.0f );
                 id: voice_assistant_leds
                 effect: "Center Button Touched"
+  # A held turn is not a press of the button. The stock button actions (click,
+  # double, triple and long press) do nothing while group_volume_changed or
+  # color_changed is set, and the stock held-turn scripts set one of them. The
+  # overlay's own held turns, to the volume or the tuner, set
+  # group_volume_changed until 500 ms after the button is let go, as
+  # control_hue does with color_changed. Without this, a short held turn
+  # clicks when let go, which stops Static, and a longer one sends a long press.
+  - id: static_dial_held
+    mode: restart
+    then:
+      - lambda: id(group_volume_changed) = true;
+      - wait_until:
+          binary_sensor.is_off: center_button
+      - delay: 500ms
+      - lambda: id(group_volume_changed) = false;
   # Show the station for 3 s after the last click that tunes.
   - id: static_dial_show
     mode: restart
@@ -159,6 +176,11 @@ script:
           condition:
             switch.is_on: static_dial
           then:
+            - if:
+                condition:
+                  binary_sensor.is_on: center_button
+                then:
+                  - script.execute: static_dial_held
             - if:
                 condition:
                   # Tune on a plain turn, or on a held one with hold to tune.
