@@ -5,8 +5,9 @@ designed, with the date, the versions and the source of each fact. Numbers
 and sources only: no recordings, no transcripts and nothing that identifies a
 home.
 
-Versions this build is checked against: Home Assistant Core 2026.7.2, Voice
-Preview Edition firmware 26.9.0, Music Assistant 2.10.8.
+Versions these were measured on: Home Assistant Core 2026.7.2, Voice Preview
+Edition firmware 26.9.0, Music Assistant 2.10.8. The build is now tested
+against Core 2026.12.2.
 
 ## Do the shows' hosts serve a ranged request? Measured 2026-11-12 UTC
 
@@ -126,6 +127,6 @@ before it is relied on.
 | Music Assistant treats a radio stream as "realtime" and starts it once 1 s is buffered (2 s with dynamic normalization, the radio default); the rolling buffer is 15 s; the 1.03 pacing applies only to players served over HTTP, not to Sendspin speakers | `audio_buffer.py` (`is_realtime`, ready threshold), `constants.py` (`RADIO_BUFFER_SIZE`, `_PACING`) |
 | A plain URL handed to `music_assistant.play_media` loses its `media_type`; the builtin provider calls it radio when the stream has an `icy-name` header or no duration, probes it once with ffprobe and keeps that answer 30 days per URL | Home Assistant `music_assistant/media_player.py`; Music Assistant `providers/builtin/__init__.py`, `helpers/tags.py` (checked 2026-11-14) |
 | Its Sendspin player has no pause, so a pause becomes a stop, and resuming a radio item reopens the URL | `providers/sendspin/player.py`, `controllers/players/controller.py`, `controllers/player_queues/controller.py` |
-| It has no audio cache on disk | `constants.py`: `allow_audio_cache` is read nowhere |
-| Home Assistant sends media to an ESPHome speaker through its ffmpeg proxy unless `bypass_proxy` is passed | `homeassistant/components/esphome/media_player.py` at 2026.7.2 |
+| It has no audio cache on disk | `constants.py`: `allow_audio_cache` is read nowhere (still so at 2.10.16, read 2026-12-14) |
+| Home Assistant sends media to an ESPHome speaker through its ffmpeg proxy unless `bypass_proxy` is passed | `homeassistant/components/esphome/media_player.py` at 2026.7.2 (unchanged at 2026.12.2) |
 | The stock firmware's dial turn runs the script `control_volume`; button presses reach Home Assistant through `button_press_event` | `home-assistant-voice.yaml` at 26.9.0 |

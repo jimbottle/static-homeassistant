@@ -76,9 +76,14 @@ because the speaker fetches its stream from Home Assistant.
 
 | | Version |
 |---|---|
-| Home Assistant Core | 2026.7.2 (Python 3.14.6, ffmpeg 8.1) |
+| Home Assistant Core | 2026.12.2 (Python 3.14.10, ffmpeg 8.1) |
 | Music Assistant | 2.10.8 |
 | Speaker | Home Assistant Voice Preview Edition, stock firmware 26.9.0 (ESPHome 2026.6.0); the dial overlay also builds on the 26.11.0 beta (ESPHome 2026.11.0b4) |
+
+The tests run against Core 2026.12.2. The listening tests behind
+[docs/setup.md](docs/setup.md) and [docs/measurements.md](docs/measurements.md) were made
+in November 2026 on Core 2026.7.2 and Music Assistant 2.10.8; the reference install has
+run Core 2026.12.2 with Music Assistant 2.10.16 since December.
 
 Other speakers should work through Music Assistant or as plain media players, but none has
 been tried.
@@ -177,7 +182,7 @@ scripts/verify.sh            # ruff, format, mypy strict, pytest
 ```
 
 The tests run offline, against a saved copy of Static's schedule and Home Assistant
-Core 2026.7.2. `tools/deploy-dev.sh` copies the integration to a development Home
+Core 2026.12.2. `tools/deploy-dev.sh` copies the integration to a development Home
 Assistant over SSH; it names no host of its own and restarts nothing.
 
 Changes land as squash-merged pull requests with Conventional Commit titles.
