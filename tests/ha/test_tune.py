@@ -502,7 +502,9 @@ async def _two_rooms(
     kitchen = areas.async_create("Kitchen")
     voice = devices.async_get_or_create(config_entry_id=owner.entry_id, identifiers={("t", "v")})
     satellite = entities.async_get_or_create("assist_satellite", "esphome", "v", device_id=voice.id)
-    entities.async_update_entity(satellite.entity_id, area_id=kitchen.id)
+    # Home Assistant 2026.12 gives an entity an area of its own only if it has a
+    # name of its own; until then the voice entity had neither.
+    entities.async_update_entity(satellite.entity_id, name="Kitchen voice", area_id=kitchen.id)
     for unique_id, name in (("k", "kitchen_speaker"), ("o", "office_speaker")):
         player = devices.async_get_or_create(
             config_entry_id=owner.entry_id, identifiers={("p", unique_id)}
