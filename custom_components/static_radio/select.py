@@ -133,7 +133,14 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         if self._on_air is not None:
             # A player can report idle for a moment while it changes streams.
             self._on_air.starting()
-        await async_play(self.hass, self._entry, self.speaker, station, say=say)
+        try:
+            await async_play(self.hass, self._entry, self.speaker, station, say=say)
+        except BaseException:
+            # Refused, or called off: the speaker's watch is told, so that a
+            # speaker it was about to put back is still put back.
+            if self._on_air is not None:
+                self._on_air.failed()
+            raise
         self.note(station)
 
     @callback

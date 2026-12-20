@@ -6,6 +6,7 @@ opened and nothing is fetched but the saved schedule.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -29,6 +30,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.static_radio.api import SCHEDULE_URL, Response
 from custom_components.static_radio.const import CONF_SPEAKERS, DOMAIN, TITLE
+from custom_components.static_radio.coordinator import REFRESH_INTERVAL
 from custom_components.static_radio.resume import ON_AIR_KEY
 from custom_components.static_radio.stream import CONF_STREAM_KEYS
 from custom_components.static_radio.tune import (
@@ -632,7 +634,13 @@ async def test_a_speaker_gone_too_long_is_left_alone(
 
 @pytest.mark.parametrize(
     ("state", "title"),
-    [("idle", None), ("paused", "Static News"), ("off", None), ("playing", "Jazz FM")],
+    [
+        ("idle", None),
+        ("paused", "Static News"),
+        ("off", None),
+        ("playing", "Jazz FM"),
+        ("playing", "Static Age"),  # a song, not a station
+    ],
 )
 async def test_a_speaker_that_was_stopped_or_put_on_something_else_is_not_tuned_again(
     hass: HomeAssistant,
@@ -651,6 +659,222 @@ async def test_a_speaker_that_was_stopped_or_put_on_something_else_is_not_tuned_
     await _speaker(hass, "idle", None)
     await _later(hass, freezer, 30)
     assert len(played) == 1
+
+
+async def test_other_media_that_says_static_does_not_bring_static_back(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # Taken for a station, the song would have Static start by itself when
+    # the speaker next dropped off and came back.
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "idle", None)  # the listener stops Static
+    await _later(hass, freezer, 3600)
+
+    await _speaker(hass, "playing", "Static Age")
+    assert not _playing_static(hass, entry)
+    await _later(hass, freezer, 60)
+    await _drop_and_return(hass, freezer)
+
+    assert len(played) == 1
+
+
+async def test_a_station_started_some_other_way_is_seen_playing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Played again from the speaker's own media card: the stream names its station."""
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "idle", None)
+    assert not _playing_static(hass, entry)
+    await _later(hass, freezer, 3600)
+    await _speaker(hass, "playing", "Static SHEILA B")
+    assert _playing_static(hass, entry)
+
+
+async def test_an_open_stream_is_known_by_the_name_it_was_opened_with(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Static renames the station under a stream that plays on, still called Static News."""
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    raw = json.loads(schedule_text_with_links)
+    raw["categories"]["news_01"]["display_name"] = "Newsroom"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    freezer.move_to(START + REFRESH_INTERVAL + timedelta(seconds=90))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    sensor = hass.states.get("sensor.static_radio_unofficial_news")
+    assert sensor is not None
+    assert sensor.name.endswith("Newsroom")
+
+    await _speaker(hass, "buffering")  # the speaker reports again, same title
+    assert _playing_static(hass, entry)
+
+
+async def test_a_tune_while_a_returned_speaker_settles_is_the_only_one(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The resume was still waiting for the speaker to settle. Left armed, it
+    # handed the speaker the station a second time and cut off its name.
+    await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "unavailable", None)
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "idle", None)
+    await _later(hass, freezer, 1)
+
+    await _tune(hass, station="Work")
+    await _later(hass, freezer, 30)
+
+    assert _stations_played(played) == ["news_01.flac", "work_01.flac"]
+
+
+def _stations_played(played: list[ServiceCall]) -> list[str]:
+    return [call.data["media_content_id"].rsplit("/", 1)[1] for call in played]
+
+
+async def test_a_speaker_that_reports_while_it_is_handed_a_station_is_handed_it_once(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # A real speaker reports as it takes a stream. That report came while the
+    # speaker still counted as just back, and set the resume going again.
+    await _speaker(hass, "idle", None)
+    played: list[ServiceCall] = []
+
+    async def take(call: ServiceCall) -> None:
+        played.append(call)
+        hass.states.async_set(KITCHEN, "idle", {"volume_level": len(played) / 100})
+
+    hass.services.async_register("media_player", "play_media", take)
+    entry = await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
+    await _tune(hass, station="News")
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "unavailable", None)
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "idle", None)
+    await _later(hass, freezer, 1)
+
+    await _tune(hass, station="Work")
+    await _later(hass, freezer, 10)  # slow to start: not playing yet when the resume was due
+    assert _stations_played(played) == ["news_01.flac", "work_01.flac"]
+    await _speaker(hass, "playing", "Static Work")
+    await _later(hass, freezer, 30)
+
+    assert _stations_played(played) == ["news_01.flac", "work_01.flac"]
+    assert _playing_static(hass, entry)
+
+
+async def test_a_station_from_the_media_browser_calls_a_waiting_resume_off(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # Home Assistant hands the speaker the stream itself here, so the only
+    # word this integration gets is that the station was asked for.
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "unavailable", None)
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "idle", None)
+    await _later(hass, freezer, 1)
+
+    await media_source.async_resolve_media(hass, "media-source://static_radio/weird_01", KITCHEN)
+    await _later(hass, freezer, 10)
+
+    assert _stations_played(played) == ["news_01.flac"]  # no second stream from the resume
+    assert _station(hass, entry, KITCHEN) == "Weird"
+
+
+async def test_a_tune_that_fails_while_a_returned_speaker_settles_leaves_the_resume_to_come(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # Asked too soon after it came back, the speaker refuses. Nothing was
+    # handed over, so the station it was on is still owed to it.
+    await _speaker(hass, "idle", None)
+    played: list[ServiceCall] = []
+    refuse = [False]
+
+    async def take(call: ServiceCall) -> None:
+        if refuse[0]:
+            raise HomeAssistantError("the speaker is not ready")
+        played.append(call)
+
+    hass.services.async_register("media_player", "play_media", take)
+    entry = await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
+    await _tune(hass, station="News")
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "unavailable", None)
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "idle", None)
+    await _later(hass, freezer, 1)
+
+    refuse[0] = True
+    with pytest.raises(HomeAssistantError):
+        await _tune(hass, station="Work")
+    refuse[0] = False
+    await _later(hass, freezer, 6)
+
+    # The resume, which opens without the spoken name.
+    assert _stations_played(played) == ["news_01.flac", "news_01.flac?quiet=1"]
+    assert _station(hass, entry, KITCHEN) == "News"
+    await _speaker(hass, "playing")
+    assert _playing_static(hass, entry)
+
+
+async def test_a_tune_that_fails_on_a_speaker_that_never_went_is_seen_as_stopped(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await _speaker(hass, "idle", None)
+    played: list[ServiceCall] = []
+    refuse = [False]
+
+    async def take(call: ServiceCall) -> None:
+        if refuse[0]:
+            raise HomeAssistantError("the speaker is not ready")
+        played.append(call)
+
+    hass.services.async_register("media_player", "play_media", take)
+    entry = await _set_up(hass, aioclient_mock, schedule_text_with_links, [KITCHEN])
+    await _tune(hass, station="News")
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "idle", None)  # the listener stops it
+    await _later(hass, freezer, 60)
+    assert not _playing_static(hass, entry)
+
+    refuse[0] = True
+    with pytest.raises(HomeAssistantError):
+        await _tune(hass, station="Work")
+    await _later(hass, freezer, 30)
+
+    assert not _playing_static(hass, entry)
+    assert _stations_played(played) == ["news_01.flac"]
 
 
 async def test_not_playing_yet_just_after_a_tune_is_not_taken_for_stopped(
