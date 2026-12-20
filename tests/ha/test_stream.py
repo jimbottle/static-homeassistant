@@ -355,6 +355,24 @@ async def test_the_spoken_opening_is_ready_for_the_second_listen_not_the_first(
     assert len(spoken) == pytest.approx(700 * BYTES_PER_MS, rel=0.05)
 
 
+async def test_an_ffmpeg_given_up_on_while_it_reads_a_name_is_not_left_running(
+    tmp_path: Path,
+) -> None:
+    # Something that never ends in ffmpeg's place. Its own number is what it
+    # writes, so the test can see whether it is still there.
+    number = tmp_path / "number"
+    stuck = tmp_path / "ffmpeg"
+    stuck.write_text(f'#!/bin/sh\necho $$ > "{number}"\nexec sleep 60\n')
+    stuck.chmod(0o755)
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(1):
+            await opening._to_samples(str(stuck), b"not a sound")
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(number.read_text()), 0)
+
+
 async def test_with_no_text_to_speech_the_opening_is_silence(
     hass: HomeAssistant, tuned: Tuned
 ) -> None:
