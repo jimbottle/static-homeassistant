@@ -36,6 +36,23 @@ and whatever part of the episode that silence covered is dropped when it
 arrives, so a slow host costs a listener some of the episode and never their
 place in it.
 
+A stream can still fall behind the clock: a speaker stops reading for some
+seconds, or a host sends an episode slower than it plays. What is behind
+cannot be heard on time whatever is sent, and sent late it would stay late
+for as long as the speaker listened. So where an episode ends, a stream more
+than LATE_MS behind leaves out what it must to be live again: first the
+silence between episodes, then as much of the shows that follow as it has
+to, joining a show where a listener tuning in then would join it. It never
+leaves out any part of a bulletin to do so: a bulletin is played from its
+start, late, and the rest is made up after it (segments.py). Nor does
+silence stand in for a bulletin's start while the stream is behind, as it
+does for an episode still on its way: behind already, that silence would
+keep no place on the clock and only take some of the bulletin. Its host is
+waited for instead, for up to BULLETIN_WAIT_MS. This is the reference
+player's rule too: it finds what is live from the clock at every episode's
+end (_schedule_end in ProtocolHandler.pm). Within an episode a late stream
+stays late.
+
 Every piece here that holds a process or a download is closed by name when
 the stream ends (contextlib.aclosing), never left for the garbage collector:
 a speaker that stops listening must stop the fetching at once.
@@ -57,7 +74,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .schedule import Episode, Schedule
-from .segments import OPENING_MS, Segment, heard_at_ms, segment_at
+from .segments import OPENING_MS, Segment, catch_up_ms, heard_at_ms, segment_at
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,6 +108,14 @@ FILL_BELOW_MS = 2000
 # a radio stream and its speakers' feed up to 30 s more, so this starves no
 # player of what it buffers and stops a reader that takes all it is given.
 MAX_AHEAD_MS = 60_000
+# How far behind the clock a stream may be where an episode ends before it
+# leaves something out to be live again. Under this it is left alone: a jump
+# is heard, and a second is within what a speaker's own buffer comes and goes by.
+LATE_MS = 1000
+# How long a stream that is behind waits for a bulletin's host with nothing
+# sent, so that the bulletin is played from its start. A speaker cannot be
+# left with nothing for long: after this, silence stands in as for any episode.
+BULLETIN_WAIT_MS = 3000
 PIECE_MS = 1000  # silence is sent in pieces this long, never as one block
 END_TIMEOUT_S = 5  # how long a stopped ffmpeg is given to go
 URL_TIMEOUT_S = 30  # how long ffmpeg waits on an address it reads from itself
@@ -204,6 +229,7 @@ class _Sent:
 
     def __init__(self, listen: Listen) -> None:
         self.connected_ms = listen.now_ms()  # on Static's timeline
+        self._lead_ms = listen.lead_ms
         self._pace_ms = listen.pace_ms
         self._started_ms = listen.pace_ms()
         self.bytes = 0
@@ -215,6 +241,19 @@ class _Sent:
     def ahead_ms(self) -> int:
         """How far the stream sent so far runs past the time it has been going."""
         return self.ms - (self._pace_ms() - self._started_ms)
+
+    def late_ms(self) -> int:
+        """How long ago the instant the stream has got to went by; 0 if it has not.
+
+        The stream's next millisecond belongs to the instant a lead after it
+        is sent (segments.py). Once that instant is behind the clock, nothing
+        sent now can be heard on time: the speaker is at least this late.
+        """
+        return max(0, -(self._lead_ms + self.ahead_ms()))
+
+    def leave_out(self, ms: int) -> None:
+        """Move on along the timeline without sending what was there."""
+        self.bytes += ms * BYTES_PER_MS
 
 
 # The kinds of file an episode can be, by ffmpeg's names for them. Anything
@@ -355,12 +394,19 @@ class _Slot:
     """What is still owed of one episode's audio, in bytes of samples."""
 
     left: int
+    bulletin: bool = False
     failed: bool = False  # the last try ended because the host let us down
     heard: int = 0  # bytes of the episode itself the last try gave, silence not counted
+    waited_ms: int = 0  # how long a bulletin has been waited for with nothing sent
 
     def fill(self, sent: _Sent) -> bytes:
         """A step of silence if the speaker is about to run dry, else nothing."""
         if sent.ahead_ms() >= FILL_BELOW_MS:
+            return b""
+        if self.bulletin and sent.late_ms() and self.waited_ms < BULLETIN_WAIT_MS:
+            # Behind the clock already, so silence would keep no place on it
+            # and only take the bulletin's start. Called once a step.
+            self.waited_ms += STEP_MS
             return b""
         step = min(self.left, STEP_MS * BYTES_PER_MS)
         self.left -= step
@@ -418,7 +464,7 @@ async def _one_try(
 
 async def _episode_pcm(listen: Listen, sent: _Sent, segment: Segment) -> AsyncGenerator[bytes]:
     """Exactly segment.audio_ms of sound: the episode, and silence where it fails."""
-    slot = _Slot(left=segment.audio_ms * BYTES_PER_MS)
+    slot = _Slot(left=segment.audio_ms * BYTES_PER_MS, bulletin=segment.episode.is_bulletin)
     retries = 0
     for attempt in itertools.count():
         if attempt:
@@ -464,13 +510,18 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
     yield opening
 
     while True:
-        at_ms = heard_at_ms(sent.connected_ms, listen.lead_ms, sent.ms)
         schedule = listen.schedule()
         station = schedule.station(listen.station_id) if schedule is not None else None
         segment = None
         # No day check here: a file for another day is refused when it is
         # fetched, and the one in hand repeats until the next arrives.
         if schedule is not None and station is not None:
+            late_ms = sent.late_ms()
+            if late_ms > LATE_MS:
+                # Behind the clock where an episode ends: live again from here.
+                at_ms = heard_at_ms(sent.connected_ms, listen.lead_ms, sent.ms)
+                sent.leave_out(catch_up_ms(schedule, station, at_ms, late_ms))
+            at_ms = heard_at_ms(sent.connected_ms, listen.lead_ms, sent.ms)
             segment = segment_at(schedule, station, at_ms)
         if segment is None:
             while sent.ahead_ms() >= FILL_BELOW_MS:
@@ -483,7 +534,15 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
                 async for chunk in pcm:
                     yield chunk
                     await not_too_far_ahead()
-        for piece in _quiet(segment.silence_ms * BYTES_PER_MS):
+        quiet_ms = segment.silence_ms
+        late_ms = sent.late_ms()
+        if late_ms > LATE_MS:
+            # The silence after an episode is the first thing a late stream
+            # leaves out: it costs a listener nothing of any show.
+            left_out_ms = min(late_ms, quiet_ms)
+            sent.leave_out(left_out_ms)
+            quiet_ms -= left_out_ms
+        for piece in _quiet(quiet_ms * BYTES_PER_MS):
             sent.bytes += len(piece)
             yield piece
             await not_too_far_ahead()
