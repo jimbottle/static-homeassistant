@@ -257,6 +257,59 @@ async def test_a_flick_is_counted_by_its_size_and_a_long_turn_goes_round_the_dia
     assert _stations(played)[2:] == ["sheila_01.flac"]
 
 
+async def test_the_dial_brought_back_to_the_station_that_is_playing_loads_nothing(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+) -> None:
+    await _plays(hass, "idle", None)
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static News")
+    await _rest(hass, freezer, 60)
+
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)  # on to Work
+    await _turn(hass, 0.20)  # and back to News, which never stopped
+    await _rest(hass, freezer, REST_S)
+
+    assert _stations(played) == ["news_01.flac"]
+
+
+async def test_the_dial_brought_back_to_a_station_that_was_stopped_plays_it(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    put_back: list[float],
+) -> None:
+    # The first click always leaves the station the speaker was last on, so
+    # one on and one back is how a listener lands on it. With the speaker
+    # silent that is a station to play, not nothing to do.
+    await _plays(hass, "idle", None)
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "News"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static News")
+    await _rest(hass, freezer, 60)
+    await _plays(hass, "idle", None)  # the listener stops it
+    await _rest(hass, freezer, 600)
+
+    await _press(hass, freezer, "double_press")
+    await _turn(hass, 0.30)
+    await _turn(hass, 0.20)
+    await _rest(hass, freezer, REST_S)
+
+    assert _stations(played) == ["news_01.flac", "news_01.flac"]
+
+
 async def test_the_dial_goes_back_to_volume_when_it_has_been_left_alone(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
