@@ -72,11 +72,18 @@ SLOT_STATION = "station"
 _SCHEMES = ("https://", "http://")
 
 TITLE_MAX_CHARS = 120  # longest show name or episode title said, in characters
-# What ends a sentence or a clause inside a title, with the spaces and commas
-# around it: a question or exclamation mark, a separator, an ellipsis, or a
-# period after two lowercase letters ("Live Well. Be Wise"; "Richard D. Wolff"
-# and "St. Louis" keep theirs).
-_BREAK = re.compile(r"[\s,]*(?:(?:[?!¿¡‽\uff1f\uff01|•…]|\.{2,}|(?<=[a-z]{2})\.(?=\s))[\s,]*)+")
+# What ends a sentence or a clause inside a title: a question or exclamation
+# mark, a separator, an ellipsis, or a period with a space after it that
+# follows two lowercase letters, a number, three capitals or a closing mark
+# ("Live Well. Be Wise", "216. 1990", "the USA. Tonight", "(Part 2). Next";
+# "Richard D. Wolff", "St. Louis" and "Version 3.5" keep theirs). One mark at
+# a time, with nothing before it: a pattern that also took the spaces and
+# commas around a mark read a long run of commas once from every place in
+# it, 6 s for 16,000 characters.
+_BREAK = re.compile(
+    r"[?!¿¡‽\uff1f\uff01|•…]|\.{2,}"
+    r"|(?:(?<=[a-zß-öø-ÿ]{2})|(?<=\d)|(?<=[A-Z]{3})|(?<=[*)\]\"'\u2019\u201d]))\.(?=\s)"
+)
 # Left off the end of a title, which is followed by a comma or the period.
 _ENDS = " ,.:;-\u2013\u2014"
 
@@ -123,7 +130,8 @@ def _plain(text: str) -> str:
     becomes a comma, the title loses the punctuation at its ends, and a long
     one is cut at a word.
     """
-    text = _BREAK.sub(", ", " ".join(text.split())).lstrip(" ,").rstrip(_ENDS)
+    parts = (part.strip(" ,") for part in _BREAK.split(" ".join(text.split())))
+    text = ", ".join(part for part in parts if part).rstrip(_ENDS)
     if len(text) > TITLE_MAX_CHARS:
         cut = text[: TITLE_MAX_CHARS + 1]
         cut = cut.rsplit(" ", 1)[0] if " " in cut else cut[:TITLE_MAX_CHARS]
