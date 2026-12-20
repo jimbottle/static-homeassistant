@@ -31,6 +31,7 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from custom_components.static_radio.episode import (
     MAX_REDIRECTS,
     EpisodeRelayView,
+    _byte_by_size,
     _from_this_machine,
     episode_opener,
 )
@@ -86,18 +87,27 @@ def an_episode(url: str = URL) -> Episode:
     )  # fmt: skip
 
 
-def serve(mock: AiohttpClientMocker, at: str, data: bytes, *, ranges: bool = True) -> None:
-    """A host that answers Range the way real ones do, or ignores it."""
+def serve(
+    mock: AiohttpClientMocker, at: str, data: bytes, *, ranges: bool = True, sized: bool = True
+) -> None:
+    """A host that answers Range the way real ones do, or ignores it.
+
+    sized: whether its answer to a range says how big the whole file is.
+    """
 
     async def answer(method: str, url: object, _data: object) -> AiohttpClientMockResponse:
         asked = mock.mock_calls[-1][3].get("Range")
         if not ranges or asked is None:
             return AiohttpClientMockResponse(method, url, response=data)
         first, _, last = asked.removeprefix("bytes=").partition("-")
+        if int(first) >= len(data):
+            return AiohttpClientMockResponse(
+                method, url, status=416, headers={"Content-Range": f"bytes */{len(data)}"}
+            )
         end = min(int(last), len(data) - 1) if last else len(data) - 1
         return AiohttpClientMockResponse(
             method, url, status=206, response=data[int(first) : end + 1],
-            headers={"Content-Range": f"bytes {first}-{end}/{len(data)}"},
+            headers={"Content-Range": f"bytes {first}-{end}/{len(data) if sized else '*'}"},
         )  # fmt: skip
 
     mock.get(at, side_effect=answer)
@@ -259,14 +269,17 @@ M4A_AT = f"https://{PUBLIC}/one.m4a"
 
 
 async def _relay(
-    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator, start_ms: int
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    start_ms: int,
+    url: str = M4A_URL,
 ) -> tuple[TestClient[Any, Any], str, Source]:
-    """Open a non-MP3 episode and give back the client, the relay's path and the source."""
+    """Open an episode ffmpeg has to seek in; give back the client, the relay's path, the source."""
     assert await async_setup_component(hass, "http", {})
     hass.http.register_view(EpisodeRelayView(hass, "0.0.0"))
     client = await hass_client_no_auth()
     opener = episode_opener(hass, async_get_clientsession(hass), "0.0.0")
-    source = await opener(an_episode(M4A_URL), start_ms)
+    source = await opener(an_episode(url), start_ms)
     assert source.chunks is None
     assert source.url is not None
     assert source.url.startswith("http://127.0.0.1:")  # never the show's host
@@ -311,6 +324,83 @@ async def test_one_chance_frame_header_does_not_make_a_file_an_mp3(
     serve(aioclient_mock, M4A_AT, chance)
     _client, _path, source = await _relay(hass, hass_client_no_auth, 600_000)
     assert source.seek_ms == 600_000
+
+
+def _id3(size: int) -> bytes:
+    """An ID3v2 tag's ten-byte header, saying that size bytes of tag follow it."""
+    return b"ID3\x04\x00\x00" + bytes((size >> shift) & 0x7F for shift in (21, 14, 7, 0))
+
+
+# Before the tone's first frame: an ID3 tag of this size, then this much that is no frame.
+UNREADABLE = {
+    # Cover art past the size mp3seek.py reads through, as MP3Seek.pm.
+    "a tag too big to read past": (5 * 1024 * 1024, 0, 1),
+    # More than the 8 KB searched for a frame: a second tag behind the first.
+    "no frame where the tag ends": (100, 10_000, 1),
+    "a tag longer than the first read, and no frame where it ends": (100_000, 10_000, 2),
+}
+
+
+@pytest.mark.parametrize("shape", UNREADABLE)
+async def test_an_mp3_whose_header_cannot_be_read_is_joined_by_its_size(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes, shape: str
+) -> None:
+    # Played from its first byte, the listener would hear the top of the
+    # episode in the live moment's place.
+    tag, junk, header_reads = UNREADABLE[shape]
+    data = _id3(tag) + bytes(tag) + bytes(junk) + tone
+    serve(aioclient_mock, AT, data)
+
+    got = await read(hass, an_episode(), 10_000)
+
+    ranges = [call[3].get("Range") for call in aioclient_mock.mock_calls]
+    assert len(ranges) == header_reads + 1
+    # Halfway through the episode is halfway through the bytes after the tag.
+    start = 10 + tag + (junk + len(tone)) // 2
+    assert ranges[-1] == f"bytes={start}-"
+    assert got == data[start:]
+
+
+def test_a_place_by_size_needs_the_size_and_some_audio() -> None:
+    assert _byte_by_size(110, 1110, 5_000, 10_000) == 610
+    assert _byte_by_size(110, None, 5_000, 10_000) is None  # the host did not say
+    assert _byte_by_size(110, 110, 5_000, 10_000) is None  # the tag is the whole file
+    assert _byte_by_size(110, 1110, 5_000, 0) is None
+
+
+@pytest.mark.parametrize(
+    ("data", "sized", "header_reads"),
+    [
+        # No frame where the tag ends, and a host that does not say how big the file is.
+        pytest.param(_id3(100) + bytes(10_000) + M4A[:50_000], False, 1, id="no size given"),
+        # A size, but a tag that says the audio starts past the end of the file.
+        pytest.param(_id3(100_000) + M4A[:50_000], True, 2, id="a tag longer than the file"),
+    ],
+)
+async def test_a_tagged_file_with_no_size_to_go_by_is_left_to_ffmpeg(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+    data: bytes,
+    sized: bool,
+    header_reads: int,
+) -> None:
+    """Not from the top, all the same: ffmpeg finds the place, through the relay."""
+    serve(aioclient_mock, AT, data, sized=sized)
+    _client, _path, source = await _relay(hass, hass_client_no_auth, 600_000, URL)
+    assert source.seek_ms == 600_000
+    assert aioclient_mock.call_count == header_reads  # and nothing downloaded
+
+
+async def test_a_tagged_file_from_the_top_is_not_asked_for_its_frames(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, tone: bytes
+) -> None:
+    """With nothing to skip there is no byte to work out, whatever the file is named."""
+    data = _id3(100_000) + bytes(100_000) + tone
+    serve(aioclient_mock, f"https://{PUBLIC}/one", data)
+    assert await read(hass, an_episode("https://shows.example/one"), 0) == data
+    ranges = [call[3].get("Range") for call in aioclient_mock.mock_calls]
+    assert ranges == ["bytes=0-32767", None]
 
 
 async def test_a_redirect_into_the_house_is_refused_by_the_relay_too(
