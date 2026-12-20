@@ -46,6 +46,27 @@ Installed by hand as a development copy, the integration:
 [examples/now-playing-card.yaml](examples/now-playing-card.yaml) is a dashboard card that
 shows every station with its Episode and Support links.
 
+## Screenshots
+
+These were taken on a test install of Home Assistant Core 2026.12.2 with nothing tuned.
+What is on changes all day, so you will see other shows.
+
+The example card. Two of the shows on air had a Support link:
+
+<img src="docs/images/now-playing-card.png" width="380"
+  alt="The example card: each station's show and episode with an Episode link, and a Support link beside it for two shows">
+
+A station in the media browser, with what is on and its Episode and Support links:
+
+<img src="docs/images/media-browser-station.png" width="640"
+  alt="The Weird station in the media browser: the show's cover art, the episode, a Play button, the episode page and the Support link">
+
+A speaker's station selector, with the stations in the order of Static's dial. It reads
+"unknown" until the speaker is first tuned:
+
+<img src="docs/images/station-selector.png" width="380"
+  alt="A speaker's station selector open, listing News, Work, Learn, Weird, Nature, SHEILA B, Make, Sleep and Unite">
+
 ## Install
 
 There is no release yet. Until there is, install it by hand:
