@@ -13,23 +13,28 @@
 #
 # Titles come from each show's feed and a bulletin's link from whoever booked
 # it, so neither is trusted as markdown: text() escapes the characters that
-# make links, images, emphasis and HTML, and href() percent-encodes the ones
+# make links, images, emphasis and HTML, and the ones that would make a link
+# of an address written out in a title, and href() percent-encodes the ones
 # that could end a link's address early and start another link.
+#
+# A sensor's state is the show's name. Where the schedule gives a show no
+# name the state is "unknown"; the station is listed all the same, with its
+# episode and links.
 type: markdown
 title: Static Radio
 content: |-
   {%- macro text(value) -%}
-  {{- value | string | regex_replace('\\s+', ' ') | regex_replace('([\\\\`*_\\[\\]<>~])', '\\\\\\1') -}}
+  {{- value | string | regex_replace('\\s+', ' ') | regex_replace('([\\\\`*_\\[\\]<>~:@])', '\\\\\\1') | regex_replace('(?i)(www)\\.', '\\1\\\\.') -}}
   {%- endmacro %}
   {%- macro href(value) -%}
   {{- value | regex_replace('\\s', '%20') | replace('\\', '%5C') | replace('(', '%28') | replace(')', '%29') | replace('[', '%5B') | replace(']', '%5D') | replace('<', '%3C') | replace('>', '%3E') -}}
   {%- endmacro %}
   {%- for id in integration_entities('static_radio') | sort
-      if state_attr(id, 'station_id') is not none and has_value(id) %}
+      if state_attr(id, 'station_id') is not none and state_attr(id, 'episode') is not none %}
   {%- set name = state_attr(id, 'friendly_name') | replace('Static Radio (unofficial) ', '') %}
   {%- set episode_url = state_attr(id, 'episode_url') %}
   {%- set support_url = state_attr(id, 'support_url') %}
-  **{{ text(name) }}** · {{ text(states(id)) }}<br>{{ text(state_attr(id, 'episode')) }}<br>
+  **{{ text(name) }}**{% if has_value(id) %} · {{ text(states(id)) }}{% endif %}<br>{{ text(state_attr(id, 'episode')) }}<br>
   {%- if episode_url %}[Episode]({{ href(episode_url) }}){% endif %}
   {%- if episode_url and support_url %} · {% endif %}
   {%- if support_url %}[Support]({{ href(support_url) }}){% endif %}

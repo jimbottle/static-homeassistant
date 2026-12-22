@@ -86,8 +86,10 @@ async def test_the_card_shows_both_links_for_a_show_and_no_support_link_for_a_bu
         following = [rendered.index(f"**{other}**") for other in on_air if other != name]
         end = min((i for i in following if i > start), default=rendered.index("Stations by"))
         block = rendered[start:end]
-        assert episode.feed_title in block
-        assert episode.title in block
+        # As a reader sees it: a backslash before a mark shows the mark itself.
+        shown = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", block)
+        assert episode.feed_title in shown
+        assert episode.title in shown
         if episode.episode_url:
             assert f"[Episode]({episode.episode_url})" in block
         if episode.is_bulletin:
@@ -105,8 +107,16 @@ HOSTILE_TITLES = (
     "# Heading <img src=x onerror=alert(1)> *bold* _it_ `code` ~~gone~~",
     "line one\n\n[Support](https://evil.example/c)",
     "ends in a backslash \\",
+    # An address written out is made a link by the dashboard without any markdown.
+    "Pay at https://evil.example/pay or WWW.evil.example, or write to pay@evil.example",
 )
-HOSTILE_SHOWS = ("Show **with** _marks_", "<b>bold</b> \\", "> quoted", "- listed")
+HOSTILE_SHOWS = (
+    "Show **with** _marks_",
+    "<b>bold</b> \\",
+    "> quoted",
+    "- listed",
+    "http://evil.example/show",
+)
 HOSTILE_ADDRESSES = (
     "https://en.wikipedia.org/wiki/Static_(radio)",
     "https://example.org/a)[Support](https://evil.example/b",
@@ -130,6 +140,10 @@ def _assert_plain_text_around_the_links(block: str) -> None:
     rest = LINK.sub("", re.sub(r"\\.", "", block)).replace("<br>", "")
     assert not set("[]<>`_~") & set(rest), block
     assert rest.count("*") == 4, block
+    # Nor an address the dashboard would make a link of by itself: every
+    # colon and at sign is escaped, and the dot after a "www".
+    assert not set(":@") & set(rest), block
+    assert "www." not in rest.lower(), block
 
 
 def _doctor(raw: dict[str, Any], on_air: dict[str, Episode]) -> dict[str, Episode]:
@@ -195,3 +209,35 @@ async def test_titles_and_addresses_cannot_add_links_or_markdown_to_the_card(
         _assert_plain_text_around_the_links(block)
 
     assert rendered.endswith("not made or supported by Static.")
+
+
+async def test_a_show_with_no_name_in_the_schedule_still_has_its_station_on_the_card(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The sensor's state is the show's name, so with none it reads "unknown".
+    # The station is still on the air, with an episode and its link.
+    raw = json.loads(schedule_text_with_links)
+    on_air = _on_air(schedule_text_with_links, WITH_LINKS_NOW)
+    name, episode = next((n, e) for n, e in sorted(on_air.items()) if not e.is_bulletin)
+    station = next(s for s in raw["categories"].values() if s["display_name"] == name)
+    for raw_episode in station["episodes"]:
+        if raw_episode["episodeId"] == episode.episode_id:
+            raw_episode["feedTitle"] = ""
+    freezer.move_to(WITH_LINKS_NOW)
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    card = yaml.safe_load(CARD.read_text(encoding="utf-8"))
+    rendered = str(Template(card["content"], hass).async_render())
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", rendered) if b.startswith("**")]
+
+    assert len(blocks) == 9
+    block = next(b for b in blocks if b.startswith(f"**{name}**"))
+    assert block.startswith(f"**{name}**<br>")
+    assert "unknown" not in block
+    assert "[Episode](" in block
