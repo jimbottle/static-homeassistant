@@ -7,14 +7,19 @@ tuned speaker and tunes it again when it returns.
 It only does so when all of these hold:
 
 - The speaker was playing Static when it went, as far as can be told: it was
-  tuned here, or was seen playing a stream named "Static ...", and nobody has
-  stopped it or played something else since.
+  tuned here, or was seen playing a stream that names one of the stations
+  ("Static News"), and nobody has stopped it or played something else since.
+  Other media whose title happens to start with "Static" is something else.
 - It came back within RESUME_WITHIN_S of first going. After longer than that,
   sound starting by itself would be a surprise and not a recovery. A speaker
   that flickers back for a moment and drops again is still gone.
 - It has been back for SETTLE_S, long enough to take a request, and it is not
   already playing: one still playing Static never stopped, and one playing
-  something else has been given it.
+  something else has been given it. A speaker handed a station by someone
+  while it settles has been asked already, so the resume is called off, and
+  is not set again by what the speaker reports while it takes the stream. If
+  that hand-over fails, the speaker is still owed its station and the resume
+  is set again.
 - It is not one that keeps dropping off just after it is put back. After
   SHORT_RESUMES_MAX resumes in a row that each lasted under SHORT_LISTEN_S,
   it is left off.
@@ -50,7 +55,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .const import DOMAIN
-from .stream import UNLOADED_FOR_S
+from .stream import UNLOADED_FOR_S, icy_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,14 +66,42 @@ SHORT_LISTEN_S = 60  # a resumed listen that ends sooner than this is a short on
 SHORT_RESUMES_MAX = 3  # short resumes in a row after which a speaker is left off
 
 ON_AIR_KEY = f"{DOMAIN}.on_air"  # speaker entity id -> its OnAir
+STREAM_NAMES_KEY = f"{DOMAIN}.stream_names"  # every name a station's stream has had
 
 _GONE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 _PLAYING = ("playing", "buffering")
 _OURS = "Static "  # how every station's stream names itself (stream.py's icy-name)
 
 
-def _ours(title: object) -> bool:
-    return bool(title) and str(title).startswith(_OURS)
+@callback
+def _stream_names(hass: HomeAssistant) -> set[str]:
+    """The names the stations' streams give themselves, now and earlier since the start.
+
+    An open stream keeps the name its station had when it was opened, so a
+    name is kept after Static changes it.
+    """
+    known: set[str] = hass.data.setdefault(STREAM_NAMES_KEY, set())
+    for entry in hass.config_entries.async_loaded_entries(DOMAIN):
+        known.update(icy_name(st.display_name) for st in entry.runtime_data.data.stations)
+    return known
+
+
+@callback
+def _ours(hass: HomeAssistant, title: object) -> bool:
+    """Whether a title a speaker shows is one of the stations' streams.
+
+    A song called "Static Age" is not: taken for one, it would have Static
+    start by itself the next time the speaker dropped off and came back. With
+    no schedule to go by (the integration is reloading and none was seen
+    before), any title that starts the way the streams' names do is taken.
+    """
+    if not title:
+        return False
+    shown = str(title)
+    names = _stream_names(hass)
+    if not names:
+        return shown.startswith(_OURS)
+    return any(shown.startswith(name) for name in names)
 
 
 class OnAir:
@@ -88,6 +121,7 @@ class OnAir:
         self._resumed_at: float | None = None  # when a resume last tuned it
         self._short = 0  # resumed listens in a row that ended within SHORT_LISTEN_S
         self._resuming = False
+        self._handing = False  # being handed a station right now, by anyone
         self._pending: CALLBACK_TYPE | None = None  # the resume, once it has settled
         self._looking: CALLBACK_TYPE | None = None  # the look when the grace ends
         self.on = False
@@ -111,15 +145,31 @@ class OnAir:
         """The speaker is about to be handed a station: what it does meanwhile is not a stop.
 
         The look at the end of the grace is set now, so a hand-over that fails
-        still ends with the speaker looked at again.
+        still ends with the speaker looked at again. A resume waiting for the
+        speaker to settle is put off until it is known how this goes: it
+        would hand the speaker over a second time.
         """
+        self._cancel()
+        self._handing = True
         self._tuned_at = time.monotonic()
         self._cancel_look()
         self._looking = async_call_later(self._hass, GRACE_S, self._look_job)
 
+    def failed(self) -> None:
+        """The hand-over begun with starting() did not happen.
+
+        A speaker that was waiting to be put back is still owed its station.
+        """
+        self._handing = False
+        state = self._hass.states.get(self._speaker)
+        if self._gone_at is not None and state is not None and state.state not in _GONE:
+            self._back(time.monotonic())
+
     def tuned(self) -> None:
         """The speaker has just been handed a station."""
         now = time.monotonic()
+        self._handing = False
+        self._cancel()  # it has its station: a resume still waiting has nothing to do
         self._tuned_at = now
         self._gone_at = None
         if self._resuming:
@@ -156,7 +206,7 @@ class OnAir:
     def _judge(self, state: State) -> None:
         """What a speaker that is here, and not just tuned, is doing now."""
         title = state.attributes.get("media_title")
-        if state.state in _PLAYING and _ours(title):
+        if state.state in _PLAYING and _ours(self._hass, title):
             if not self.on:
                 # Played again from its media card, or reconnected by itself.
                 self._resumed_at = None
@@ -177,30 +227,35 @@ class OnAir:
                 self._short = self._short + 1 if short else 0
             return
         if self._gone_at is not None:
-            if self._pending is not None:
-                return  # back, and waiting to settle
-            if now - self._gone_at > RESUME_WITHIN_S:
-                self._gone_at = None
-                self._set(False)
-            elif self._short >= SHORT_RESUMES_MAX:
-                _LOGGER.warning(
-                    "%s keeps dropping off just after it is put back on Static, so it is "
-                    "left off until it is tuned again",
-                    self._speaker,
-                )
-                self._gone_at = None
-                self._set(False)
-            else:
-                self._pending = async_call_later(self._hass, SETTLE_S, self._resume_job)
+            self._back(now)
             return
         if now - self._tuned_at <= GRACE_S:
             return  # still starting
         self._judge(new)
 
+    def _back(self, now: float) -> None:
+        """Here again after going while it played Static: set the resume, or leave it off."""
+        if self._gone_at is None or self._pending is not None or self._handing:
+            return  # waiting to settle, or being handed a station by someone
+        if now - self._gone_at > RESUME_WITHIN_S:
+            self._gone_at = None
+            self._set(False)
+        elif self._short >= SHORT_RESUMES_MAX:
+            _LOGGER.warning(
+                "%s keeps dropping off just after it is put back on Static, so it is "
+                "left off until it is tuned again",
+                self._speaker,
+            )
+            self._gone_at = None
+            self._set(False)
+        else:
+            self._pending = async_call_later(self._hass, SETTLE_S, self._resume_job)
+
     @callback
     def _look(self, _now: object) -> None:
         """The grace is over: a speaker stopped inside it, or that never started, is off."""
         self._looking = None
+        self._handing = False  # whatever became of a hand-over, it is over by now
         if not self.on or self._gone_at is not None:
             return
         state = self._hass.states.get(self._speaker)
@@ -221,7 +276,7 @@ class OnAir:
             return
         if state.state in _PLAYING:
             title = state.attributes.get("media_title")
-            if title and not _ours(title):
+            if title and not _ours(self._hass, title):
                 self._set(False)  # something else was put on as it came back
             return  # still playing Static: it never stopped
         if self._retune is None:
