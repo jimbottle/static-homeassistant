@@ -29,7 +29,7 @@ from typing import Any
 from unittest.mock import PropertyMock, patch
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientResponse, web
 from aiohttp.test_utils import TestClient
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -248,6 +248,56 @@ async def test_a_new_connection_for_a_speaker_ends_the_one_before(
             while await first.content.read(65536):
                 pass
     second.close()
+
+
+async def _still_arriving(response: ClientResponse, seconds: float) -> bool:
+    """Whether a stream goes on being sent for this long, and is not ended."""
+    try:
+        async with asyncio.timeout(seconds):
+            while await response.content.read(65536):
+                pass
+    except TimeoutError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
+async def test_a_look_at_another_station_does_not_end_the_one_playing(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    """A player looks a new address over before it plays it, and may never play it."""
+    client, entry, _ = tuned
+    playing = await client.get(stream_path(hass, entry, SPEAKER, STATION, say=False))
+    assert (await playing.content.readexactly(4)) == b"fLaC"
+    await asyncio.sleep(stream.SETTLE_S + 0.2)
+
+    look = await client.get(stream_path(hass, entry, SPEAKER, STATION, say=False))
+    assert (await look.content.readexactly(4)) == b"fLaC"
+    look.close()
+
+    assert await _still_arriving(playing, stream.SETTLE_S + 1.0)
+    playing.close()
+
+
+async def test_a_look_is_not_cut_short_by_the_player_it_might_replace(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    """Seen with Music Assistant: a look ended before it was sent a byte.
+
+    The look used to end the stream that was playing, whose player connected
+    again at once, and that ended the look in turn. The player then refused
+    the new station as not being audio.
+    """
+    client, entry, _ = tuned
+    path = stream_path(hass, entry, SPEAKER, STATION, say=False)
+    look = await client.get(path)
+    again = await client.get(path)  # the player of the station before, back at once
+
+    assert (await look.content.readexactly(4)) == b"fLaC"
+    assert await _still_arriving(look, stream.SETTLE_S / 2)
+    look.close()
+    again.close()
 
 
 @pytest.mark.parametrize(

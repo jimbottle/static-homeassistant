@@ -12,7 +12,11 @@ What this file is careful about:
   random key, one per speaker, and a caller from outside the home network is
   refused whatever it holds.
 - One stream per speaker. A new connection with a speaker's key ends the one
-  before it.
+  before it, once it has taken the stream's first bytes and stayed. A player
+  looks a new address over before it plays it, and that look must not end
+  the station that is playing: the player it was cut from connects again at
+  once, which used to end the look in turn, sometimes before a byte of it
+  had been sent, and the player then refused the new station.
 - Every connection starts at the live moment and the stream never says how
   long it is, so a speaker that stops and starts again lands on live.
 - An episode is asked of its show's host only once the connection has taken
@@ -64,13 +68,15 @@ from .station_audio import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from . import StaticConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 CONF_STREAM_KEYS = "stream_keys"  # in the entry's data: speaker entity id -> its key
 STREAM_URL = "/api/static_radio/stream/{key}/{filename}"
-SETTLE_S = 0.3  # how long a connection must stay before an episode is asked for
+SETTLE_S = 0.3  # how long a connection must stay to be a listen and not a look
 STALL_S = 20  # a reader that takes nothing for this long is dropped
 QUIET = "quiet"  # the query word that leaves the spoken opening out
 
@@ -205,7 +211,8 @@ class StationStreamView(HomeAssistantView):
     def __init__(self, hass: HomeAssistant, version: str) -> None:
         self._hass = hass
         self._version = version
-        self._serving: dict[str, asyncio.Task[object]] = {}  # speaker -> its connection
+        self._serving: dict[str, asyncio.Task[object]] = {}  # speaker -> its listen
+        self._open: set[asyncio.Task[object]] = set()  # every connection, listens and looks
 
     def _entry(self) -> StaticConfigEntry | None:
         entries = self._hass.config_entries.async_loaded_entries(DOMAIN)
@@ -225,7 +232,7 @@ class StationStreamView(HomeAssistantView):
     @property
     def serving(self) -> bool:
         """Whether any speaker is being served right now."""
-        return bool(self._serving)
+        return bool(self._open)
 
     @callback
     def end_if_unloaded(self, _now: object = None) -> None:
@@ -241,7 +248,7 @@ class StationStreamView(HomeAssistantView):
     @callback
     def end_all(self, _event: Event | None = None) -> None:
         """End every open stream: the integration has gone, or Home Assistant is stopping."""
-        for task in list(self._serving.values()):
+        for task in list(self._open):
             task.cancel()
 
     async def get(self, request: web.Request, key: str, filename: str) -> web.StreamResponse:
@@ -269,18 +276,22 @@ class StationStreamView(HomeAssistantView):
         if speaker is None or station is None or not filename.endswith(".flac"):
             return web.Response(status=HTTPStatus.NOT_FOUND)
 
-        # One stream per speaker: this connection replaces the one before it.
-        before = self._serving.get(speaker)
-        if before is not None and not before.done():
-            before.cancel()
         mine = asyncio.current_task()
-        if mine is not None:
+        assert mine is not None  # noqa: S101 - a request is always handled in a task
+        settled = asyncio.Event()
+
+        @callback
+        def stayed() -> None:
+            """This connection is a listen: it is the speaker's one stream from here."""
+            before = self._serving.get(speaker)
+            if before is not None and before is not mine and not before.done():
+                before.cancel()
             self._serving[speaker] = mine
+            settled.set()
 
         binary = _ffmpeg_binary(self._hass)
         name = station.display_name
         say = entry.options.get(CONF_ANNOUNCE, True) and QUIET not in request.query
-        settled = asyncio.Event()
         listen = Listen(
             station_id=station_id,
             lead_ms=int(entry.options.get(CONF_LEADS_MS, {}).get(speaker, DEFAULT_LEAD_MS)),
@@ -301,18 +312,20 @@ class StationStreamView(HomeAssistantView):
                 "icy-name": icy_name(name),
             }
         )
-        await response.prepare(request)
+        self._open.add(mine)
         try:
-            await self._serve(listen, response, settled)
+            await response.prepare(request)
+            await self._serve(listen, response, stayed)
         except ConnectionResetError, ConnectionError, TimeoutError:
             pass  # the speaker stopped listening, or stopped reading
         finally:
+            self._open.discard(mine)
             if self._serving.get(speaker) is mine:
                 del self._serving[speaker]
         return response
 
     async def _serve(
-        self, listen: Listen, response: web.StreamResponse, settled: asyncio.Event
+        self, listen: Listen, response: web.StreamResponse, stayed: Callable[[], None]
     ) -> None:
         """Samples into the encoder, and the encoder's output to the speaker."""
         encoder = await asyncio.create_subprocess_exec(
@@ -347,7 +360,7 @@ class StationStreamView(HomeAssistantView):
                 async with asyncio.timeout(STALL_S):
                     await response.write(data)
                 if settle is None:
-                    settle = self._hass.loop.call_later(SETTLE_S, settled.set)
+                    settle = self._hass.loop.call_later(SETTLE_S, stayed)
         finally:
             if settle is not None:
                 settle.cancel()
