@@ -193,8 +193,14 @@ Voice Preview Edition, the delay was 1.33 s through Music Assistant (20 starts w
 ESPHome player. The default lead is 1300 ms.
 
 A stream opens with a little over three seconds the speaker can start on at once, then the
-episode joins at the live moment. A slow show host makes that opening longer; it never
-makes the stream late.
+episode joins at the live moment. A show host that is slow to answer makes that opening
+longer; it does not make the stream late.
+
+A stream can still fall behind the clock: a speaker stops reading for a few seconds, or a
+host sends an episode slower than it plays. Where that episode ends, the stream comes back
+to live. It leaves out the silence between episodes first, then as much of the shows that
+follow as it has to. It never cuts a bulletin to catch up: a bulletin is played from its
+start, late, and the rest is made up after it.
 
 The measurements are in [docs/measurements.md](docs/measurements.md).
 

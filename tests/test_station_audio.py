@@ -651,6 +651,181 @@ def test_a_bulletin_is_heard_where_it_falls_and_cut_at_30_s() -> None:
     assert pitch(part(pcm, at + 300, at + 1900)) == pytest.approx(880, abs=5)
 
 
+IN_HAND_MS = 3000  # what the reader below keeps ahead of the clock until it stops reading
+
+
+def read_late(schedule: Schedule, host: Host, total_ms: int, *, late_ms: int) -> bytes:
+    """A listen read at the pace of the clock, but for one stop partway through episode one.
+
+    The stop is as long as leaves the stream late_ms behind: its next
+    millisecond belongs to an instant that many milliseconds gone. The clock
+    here is the reader's own count of what it has been given, less the
+    IN_HAND_MS it keeps in hand, so every number in these tests is exact.
+    """
+    got = bytearray()
+    stopped_for = [0]
+
+    def clock() -> int:
+        return NOW_MS + max(0, len(got) // BYTES_PER_MS - IN_HAND_MS) + stopped_for[0]
+
+    async def run() -> None:
+        stream = station_pcm(listen_to(schedule, host, clock=clock))
+        try:
+            async for chunk in stream:
+                got.extend(chunk)
+                if len(got) >= (OPENING_MS + 1000) * BYTES_PER_MS:
+                    stopped_for[0] = IN_HAND_MS + LEAD_MS + late_ms
+                if len(got) >= total_ms * BYTES_PER_MS:
+                    break
+        finally:
+            await stream.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), timeout=120))
+    return bytes(got[: total_ms * BYTES_PER_MS])
+
+
+def test_a_stream_that_fell_behind_joins_the_next_episode_where_live_is() -> None:
+    """What is behind the clock cannot be heard on time, so it is not sent late for ever."""
+    host = Host({"one": tone(440, 4000), "two": steps(10_000)})
+    schedule = schedule_of(
+        episode("one", 4000), episode("two", 10_000), first_starts_ms=heard_first_ms(1500)
+    )
+    late = 4900
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + 3000, late_ms=late)
+
+    # The silence after episode one is the first thing left out (all 1.5 s of
+    # it), and episode two is joined the other 3.4 s in.
+    assert host.asked == [("one", 1500), ("two", late - GAP_MS)]
+    at = OPENING_MS + 2500
+    # File second 4 from 0.6 s in, second 5 from 1.6 s in: live, not its start.
+    assert pitch(part(pcm, at + 750, at + 1450)) == pytest.approx(step_hz(4), abs=8)
+    assert pitch(part(pcm, at + 1750, at + 2450)) == pytest.approx(step_hz(5), abs=8)
+
+
+def test_a_stream_under_a_second_behind_is_left_as_it_is() -> None:
+    host = Host({"one": tone(440, 4000), "two": steps(10_000)})
+    schedule = schedule_of(
+        episode("one", 4000), episode("two", 10_000), first_starts_ms=heard_first_ms(1500)
+    )
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + GAP_MS + 2000, late_ms=900)
+
+    assert host.asked == [("one", 1500), ("two", 0)]
+    at = OPENING_MS + 2500
+    assert loudness(part(pcm, at + 100, at + GAP_MS - 100)) < 0.01
+    at += GAP_MS
+    assert pitch(part(pcm, at + 150, at + 850)) == pytest.approx(step_hz(0), abs=8)
+
+
+def test_a_late_stream_plays_a_bulletin_whole_and_joins_live_after_it() -> None:
+    """A bulletin is never joined partway to make up time, nor left out."""
+    host = Host({"one": tone(440, 4000), "spot": tone(660, 5000), "two": steps(10_000)})
+    schedule = schedule_of(
+        episode("one", 4000),
+        episode("spot", 5000, bulletin=True),
+        episode("two", 10_000),
+        first_starts_ms=heard_first_ms(1500),
+    )
+    late = 4900
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + 5000 + 3000, late_ms=late)
+
+    # Only the two silences are left out around the bulletin, 1.5 s each; the
+    # last 1.9 s is made up at the start of the show that follows it.
+    assert host.asked == [("one", 1500), ("spot", 0), ("two", late - 2 * GAP_MS)]
+    at = OPENING_MS + 2500
+    for second in range(5):
+        heard = part(pcm, at + second * 1000 + 200, at + second * 1000 + 800)
+        assert pitch(heard) == pytest.approx(660, abs=5), second
+    at += 5000
+    # Episode two from 1.9 s in: file second 2 from 0.1 s, second 3 from 1.1 s.
+    assert pitch(part(pcm, at + 250, at + 950)) == pytest.approx(step_hz(2), abs=8)
+    assert pitch(part(pcm, at + 1250, at + 1950)) == pytest.approx(step_hz(3), abs=8)
+
+
+class SlowWithBulletins(Host):
+    """A host that takes a while to answer for a bulletin, and no time for a show."""
+
+    def __init__(self, files: dict[str, bytes], *, answer_s: float) -> None:
+        super().__init__(files)
+        self.answer_s = answer_s
+
+    async def open(self, ep: Episode, start_ms: int) -> Source:
+        if ep.is_bulletin:
+            await asyncio.sleep(self.answer_s)
+        return await super().open(ep, start_ms)
+
+
+def test_no_silence_stands_in_for_a_bulletin_while_the_stream_is_behind() -> None:
+    """Behind already, silence keeps no place on the clock: it only takes the bulletin's start."""
+    host = SlowWithBulletins(
+        {"one": tone(440, 4000), "spot": tone(660, 5000), "two": steps(10_000)}, answer_s=0.35
+    )
+    schedule = schedule_of(
+        episode("one", 4000),
+        episode("spot", 5000, bulletin=True),
+        episode("two", 10_000),
+        first_starts_ms=heard_first_ms(1500),
+    )
+    late = 4900
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + 5000 + 1000, late_ms=late)
+
+    assert host.asked == [("one", 1500), ("spot", 0), ("two", late - 2 * GAP_MS)]
+    at = OPENING_MS + 2500
+    # The bulletin from its first tenths of a second, and all five seconds of it.
+    assert pitch(part(pcm, at + 40, at + 340)) == pytest.approx(660, abs=10)
+    for second in range(5):
+        heard = part(pcm, at + second * 1000 + 200, at + second * 1000 + 800)
+        assert pitch(heard) == pytest.approx(660, abs=5), second
+
+
+def test_a_bulletin_whose_host_does_not_answer_is_waited_for_only_so_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stream cannot send nothing for long: after the wait, silence stands in as ever."""
+    monkeypatch.setattr(station_audio, "BULLETIN_WAIT_MS", 300)
+    host = SlowWithBulletins(
+        {"one": tone(440, 4000), "spot": tone(660, 5000), "two": steps(10_000)}, answer_s=1.2
+    )
+    schedule = schedule_of(
+        episode("one", 4000),
+        episode("spot", 5000, bulletin=True),
+        episode("two", 10_000),
+        first_starts_ms=heard_first_ms(1500),
+    )
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + 5000, late_ms=4900)
+
+    at = OPENING_MS + 2500
+    # About 0.9 s of silence stood in (1.2 s less the 0.3 s it was waited for),
+    # and the bulletin joins where it should be by then, not from its start.
+    assert loudness(part(pcm, at, at + 600)) == 0
+    assert pitch(part(pcm, at + 1300, at + 4800)) == pytest.approx(660, abs=5)
+    assert len(pcm) == (at + 5000) * BYTES_PER_MS
+
+
+def test_a_stream_later_than_a_whole_show_is_long_still_stops_at_the_bulletin() -> None:
+    host = Host(
+        {
+            "one": tone(440, 4000),
+            "short": tone(520, 2000),
+            "spot": tone(660, 5000),
+            "two": steps(10_000),
+        }
+    )
+    schedule = schedule_of(
+        episode("one", 4000),
+        episode("short", 2000),
+        episode("spot", 5000, bulletin=True),
+        episode("two", 10_000),
+        first_starts_ms=heard_first_ms(1500),
+    )
+    late = 8000  # more than the silence, the short show and its silence together
+    pcm = read_late(schedule, host, OPENING_MS + 2500 + 5000 + 2000, late_ms=late)
+
+    left_out = GAP_MS + 2000 + GAP_MS  # up to the bulletin's first millisecond
+    assert host.asked == [("one", 1500), ("spot", 0), ("two", late - left_out - GAP_MS)]
+    at = OPENING_MS + 2500
+    assert pitch(part(pcm, at + 200, at + 4800)) == pytest.approx(660, abs=5)
+
+
 def test_with_under_a_second_of_an_episode_left_the_next_one_is_waited_for_quietly() -> None:
     host = Host({"one": tone(440, 4000), "two": tone(880, 3000)})
     schedule = schedule_of(

@@ -24,6 +24,11 @@ Two things are added at the start of a listen:
   episode joins where it should be by then. A slow host makes a longer
   silence and never a late stream.
 
+A stream can still fall behind the clock: a speaker stops reading for some
+seconds, or a host sends an episode slower than it plays. catch_up_ms says
+how much of the timeline such a stream may leave out to be live again, and
+it is never any part of a bulletin.
+
 No I/O here and nothing from Home Assistant.
 """
 
@@ -79,6 +84,25 @@ def segment_at(schedule: Schedule, station: Station, at_ms: int) -> Segment | No
         audio_ms=audio_ms,
         silence_ms=on_air.slot_ms - max(on_air.offset_ms, on_air.audio_ms),
     )
+
+
+def catch_up_ms(schedule: Schedule, station: Station, at_ms: int, late_ms: int) -> int:
+    """How much of the timeline from at_ms a stream late_ms behind may leave out.
+
+    All of late_ms where it can: silence, and a show joined partway, as a
+    listener tuning in then would join it. Never any of a bulletin: a stream
+    that stands in one, or comes to one, plays it from there, however late,
+    and makes up the rest after it.
+    """
+    moved = 0
+    while moved < late_ms:
+        segment = segment_at(schedule, station, at_ms + moved)
+        if segment is None or segment.length_ms <= 0:
+            break
+        if segment.episode.is_bulletin and segment.audio_ms:
+            break
+        moved = min(late_ms, moved + segment.length_ms)
+    return moved
 
 
 def heard_at_ms(connected_ms: int, lead_ms: int, sent_ms: int) -> int:
