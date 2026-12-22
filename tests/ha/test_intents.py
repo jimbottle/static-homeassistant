@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -96,8 +97,8 @@ def _said(response: intent.IntentResponse) -> str:
     # The rule for every reply: one sentence, a period, never a question.
     assert said.endswith("."), said
     assert not set("?!|\n") & set(said), said
-    # A period after a word ends a sentence; "D. Wolff" and "St. Louis" do not.
-    assert not re.search(r"[a-z]{2}\.\s", said), said
+    # A period after a word or a number ends a sentence; "D. Wolff" and "St. Louis" do not.
+    assert not re.search(r"(?:[a-zß-öø-ÿ]{2}|[A-Z]{3}|[\d*)\]\"'\u2019\u201d])\.\s", said), said
     return said
 
 
@@ -280,6 +281,8 @@ HOSTILE = (  # (feedTitle, title): what feeds write, made to break a one-sentenc
     ("Show\nwith a line break", "Is it over?! Part 2..."),
     (LONG_TITLE, LONG_TITLE),
     ("¿Qué pasa?", "Economic Update with Richard D. Wolff. St. Louis edition"),
+    ("Strange Year: A Strange History Podcast", "216. 1990"),
+    ("St. Louis on the Air", "He fought in Vietnam at 19. A new film tells his story"),
 )
 TRACKED = "https://www.patreon.com/show?utm_medium=unknown&utm_source=join_link#tiers"
 
@@ -296,12 +299,34 @@ TRACKED = "https://www.patreon.com/show?utm_medium=unknown&utm_source=join_link#
         ("1,000 Days | Part 2", "1,000 Days, Part 2"),
         ("line one\n\nline two", "line one line two"),
         ("¿Qué pasa? Nada.", "Qué pasa, Nada"),
+        # Titles from the saved schedules: a period after a number ends a sentence too.
+        ("216. 1990", "216, 1990"),
+        ("2. Her Doubts", "2, Her Doubts"),
+        (
+            "He fought in Vietnam at 19. A new film tells",
+            "He fought in Vietnam at 19, A new film tells",
+        ),
+        ("Version 3.5 is out", "Version 3.5 is out"),
+        ("Un café. Y nada más", "Un café, Y nada más"),
+        ("Live from the USA. Tonight", "Live from the USA, Tonight"),
+        ("The U.S. economy", "The U.S. economy"),
+        ("*Foreign Soldiers*. Leiden", "*Foreign Soldiers*, Leiden"),
+        ("The Trial (Part 2). Next week", "The Trial (Part 2), Next week"),
+        ("a, , b", "a, , b"),
         ("???", ""),
         ("x" * 400, "x" * TITLE_MAX_CHARS),
     ],
 )
 def test_a_title_is_made_to_fit_in_one_sentence(title: str, said: str) -> None:
     assert _plain(title) == said
+
+
+def test_a_title_of_any_length_is_read_in_no_time() -> None:
+    # A show writes its own title, and it is cleaned in the event loop. The
+    # pattern that found breaks took 6 s over 16,000 characters of ", ".
+    started = time.perf_counter()
+    assert _plain("a" + ", " * 8000 + "b") == "a"  # cut at 120, and no comma left at its end
+    assert time.perf_counter() - started < 1
 
 
 def test_a_long_title_is_cut_at_a_word() -> None:

@@ -25,6 +25,11 @@ press" event. This file turns those two facts into a tuning dial:
 - A station chosen another way while the dial is turned, by voice or on the
   dashboard, stands: no load the dial was waiting to make follows it, and the
   next click starts from that station.
+- A dial brought back to the station it started on has nothing to load
+  while that station is playing. On a speaker that has stopped, it is a
+  station to play like any other: the first click always leaves the station
+  the speaker was last on, so one click on and one back is how a listener
+  lands on it.
 - Static's dial is a circle, so a turn on from the last station comes round
   to the first, and a turn back from the first to the last. A turn that
   comes all the way round to where it began says that station's name again.
@@ -102,6 +107,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_DIALS, CONF_SPEAKERS, DOMAIN
+from .resume import is_on_air
 from .schedule import Station
 from .tune import TuneError, async_tune, loaded_entry, selector_unique_id, tuned_station
 
@@ -564,8 +570,14 @@ class Dial:
                 if self._tuned_elsewhere(current):
                     self._target = None  # chosen another way since: that choice stands
                     return
-                if current is not None and current.station_id == target.station_id:
-                    return  # back where it started
+                if (
+                    current is not None
+                    and current.station_id == target.station_id
+                    and is_on_air(self._hass, self._speaker)
+                ):
+                    # Back where it started. On a speaker that has stopped, the
+                    # station it was last on is one to play like any other.
+                    return
                 # A speaker that stops answering must not hold the dial for good.
                 self._loading = target.station_id
                 try:

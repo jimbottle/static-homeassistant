@@ -80,7 +80,6 @@ There is no release yet. Until there is, install it by hand:
    and whether the station's name is spoken at the start of the stream.
 4. The next screen sets each speaker's lead (see [Timing](#timing)). The default,
    1300 ms, was measured on a Voice Preview Edition through Music Assistant.
-
 5. Optionally, the last screen gives a speaker its "Button press" entity, so that its
    volume dial tunes for a few seconds after a double press.
 
@@ -160,6 +159,11 @@ It follows the ground rules in Static's [developer guide](https://staticradio.ap
 - An episode that fails is tried again twice, then left until the next one starts on time.
   A try that played a minute or more before the host stopped does not count, because some
   hosts cut a long download every few minutes.
+- From Static itself it asks for the schedule (`schedule-wear.json`), the listener counts
+  (`/api/counts`, and only once you switch a listeners sensor on) and the bulletin audio and
+  cover art the schedule lists. The other addresses Static's own players use are not
+  public, and it calls none of them, so a speaker tuned through Home Assistant does not add
+  to Static's listener counts.
 - It asks Static for the schedule at most every 15 minutes and for listener counts at most
   once a minute, and a show's own feed at most once a day. Before it has a first schedule,
   a request that never reached Static, because the network was not up yet, is tried again
