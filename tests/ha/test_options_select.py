@@ -20,8 +20,10 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import intent
 from pytest_homeassistant.common import (
     MockConfigEntry,
+    async_fire_time_changed,
     async_mock_service,
     mock_restore_cache,
+    mock_restore_cache_with_extra_data,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
@@ -36,6 +38,7 @@ from custom_components.static_radio.const import (
     LEAD_MAX_MS,
     TITLE,
 )
+from custom_components.static_radio.coordinator import REFRESH_INTERVAL
 from custom_components.static_radio.intents import INTENT_SEND_SUPPORT_LINK, spoken_link
 from custom_components.static_radio.schedule import Episode, live, parse_schedule
 from custom_components.static_radio.stream import CONF_STREAM_KEYS
@@ -403,6 +406,114 @@ async def test_the_last_station_is_remembered_across_a_restart(
     dropped = hass.states.get(gone.entity_id)
     assert dropped is not None
     assert dropped.state == "unknown"
+
+
+async def _renamed(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    text: str,
+    station_id: str,
+    name: str | None,
+) -> None:
+    """Static's next schedule gives a station another name under the same id, or drops it."""
+    raw = json.loads(text)
+    if name is None:
+        del raw["categories"][station_id]
+    else:
+        raw["categories"][station_id]["display_name"] = name
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    freezer.move_to(START + REFRESH_INTERVAL + timedelta(seconds=90))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_station_static_renames_is_still_the_speakers_choice(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # A station is its id; the name is Static's to change. Kept by name, the
+    # choice was dropped, and "play Static" went to the first station instead.
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER]})
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+    select_id = _select_id(hass, entry, SPEAKER)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": select_id, "option": "Weird"}, blocking=True
+    )
+
+    await _renamed(hass, aioclient_mock, freezer, schedule_text_with_links, "weird_01", "Strange")
+
+    state = hass.states.get(select_id)
+    assert state is not None
+    assert state.state == "Strange"
+    # Kept for the next restart by its id, and not as an attribute: the
+    # example card takes anything with a station_id for a now-playing sensor.
+    assert "station_id" not in state.attributes
+    kept = hass.data[SELECTORS_KEY][SPEAKER].extra_restore_state_data
+    assert kept.as_dict() == {"station_id": "weird_01"}
+    await hass.services.async_call(DOMAIN, "tune", {"entity_id": SPEAKER}, blocking=True)
+    assert "/weird_01.flac" in played[-1].data["media_content_id"]
+
+
+async def test_a_speaker_whose_station_has_left_the_dial_is_not_taken_for_playing_it(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """It drops off the network and comes back silent, with no station left to put it on."""
+
+    async def later(seconds: float) -> None:
+        freezer.tick(timedelta(seconds=seconds))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    hass.states.async_set(SPEAKER, "idle")
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER]})
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+    select_id = _select_id(hass, entry, SPEAKER)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": select_id, "option": "Weird"}, blocking=True
+    )
+    hass.states.async_set(SPEAKER, "playing", {"media_title": "Static Weird"})
+    await later(60)
+    await _renamed(hass, aioclient_mock, freezer, schedule_text_with_links, "weird_01", None)
+
+    hass.states.async_set(SPEAKER, "unavailable")
+    await later(60)
+    hass.states.async_set(SPEAKER, "idle")
+    await later(6)
+
+    state = hass.states.get(select_id)
+    assert state is not None
+    assert state.state == "unknown"
+    assert state.attributes["playing_static"] is False
+    assert len(played) == 1
+
+
+async def test_a_station_renamed_while_home_assistant_was_down_is_remembered_by_its_id(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+) -> None:
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER]})
+    kept = er.async_get(hass).async_get_or_create(
+        "select", DOMAIN, f"{entry.entry_id}_{SPEAKER}_station", config_entry=entry
+    )
+    mock_restore_cache_with_extra_data(
+        hass, [(State(kept.entity_id, "Strange"), {"station_id": "weird_01"})]
+    )
+
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+
+    remembered = hass.states.get(kept.entity_id)
+    assert remembered is not None
+    assert remembered.state == "Weird"
 
 
 # -- sending the Support link --------------------------------------------------

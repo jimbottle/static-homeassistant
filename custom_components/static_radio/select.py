@@ -2,7 +2,12 @@
 
 Each selector lists Static's stations by Static's own names, in dial order,
 and remembers the station last chosen for its speaker across restarts. That
-memory is what "play Static" with no station named will come back to.
+memory is what "play Static" with no station named will come back to. The
+station is remembered by its id, which is Static's key for it: the name is
+Static's to change, and the choice follows it. The id is kept beside the
+state across a restart (Home Assistant's extra restore data) and is not one
+of the selector's attributes: the example card finds the now-playing sensors
+by their station_id attribute, and a selector must not look like one.
 
 Choosing a station here tunes the speaker to it: the stream is started
 (play.py) and the choice is kept only once the speaker has taken it. Every
@@ -20,11 +25,15 @@ the key in its stream address (stream.py), so that address no longer opens.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Any
+
 from homeassistant.components.select import SelectEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import StaticConfigEntry
@@ -74,6 +83,16 @@ def _retire_keys(hass: HomeAssistant, entry: StaticConfigEntry, speakers: set[st
         hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_STREAM_KEYS: kept})
 
 
+@dataclass(frozen=True, slots=True)
+class _Chosen(ExtraStoredData):
+    """The station a selector is on, by Static's id for it: what a restart keeps."""
+
+    station_id: str | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"station_id": self.station_id}
+
+
 class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreEntity):
     """The Static station chosen for one speaker."""
 
@@ -94,23 +113,45 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         self._attr_name = f"{speaker_name} station"
         self._attr_device_info = service_device(entry)
         self._attr_current_option = None
+        self._station_id: str | None = None
         self._on_air: OnAir | None = None
 
     async def async_added_to_hass(self) -> None:
         """Come back to the station chosen before the restart, if it is still on the dial."""
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
-        if last is not None and last.state in self.options:
-            self._attr_current_option = last.state
+        kept = await self.async_get_last_extra_data()
+        self._keep(self._chosen_before(last, kept.as_dict() if kept is not None else {}))
         self.hass.data.setdefault(SELECTORS_KEY, {})[self.speaker] = self
         self._on_air = on_air_for(self.hass, self.speaker)
         self._on_air.attach(self._tune_again, self.async_write_ha_state)
 
+    def _chosen_before(self, last: State | None, kept: dict[str, Any]) -> Station | None:
+        """The station chosen before a restart: by its id, or by name where no id was kept."""
+        station_id = kept.get("station_id")
+        if isinstance(station_id, str):
+            return self.coordinator.data.station(station_id)
+        if last is None:
+            return None
+        stations = self.coordinator.data.stations
+        return next((st for st in stations if st.display_name == last.state), None)
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        return _Chosen(self._station_id)
+
+    def _keep(self, station: Station | None) -> None:
+        self._station_id = station.station_id if station is not None else None
+        self._attr_current_option = station.display_name if station is not None else None
+
     async def _tune_again(self) -> None:
         """Back on the station it was on, quietly, after the speaker dropped off."""
         station = self.station
-        if station is not None:
-            await self.async_tune(station, say=False)
+        if station is None:
+            # Said, not passed over: the speaker's watch would go on taking a
+            # silent speaker for one that is playing Static.
+            raise HomeAssistantError("the station it was on has left Static's dial")
+        await self.async_tune(station, say=False)
 
     async def async_will_remove_from_hass(self) -> None:
         if self._on_air is not None:
@@ -123,10 +164,9 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
     @property
     def station(self) -> Station | None:
         """The station this speaker was last tuned to, if it is still on the dial."""
-        current = self._attr_current_option
-        if current is None:
+        if self._station_id is None:
             return None
-        return find_station(self.coordinator.data.stations, current)
+        return self.coordinator.data.station(self._station_id)
 
     async def async_tune(self, station: Station, *, say: bool) -> None:
         """Start the station on the speaker, then keep it as the choice."""
@@ -146,7 +186,7 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
     @callback
     def note(self, station: Station) -> None:
         """Keep a station as the choice: the speaker has been handed its stream."""
-        self._attr_current_option = station.display_name
+        self._keep(station)
         if self._on_air is not None:
             self._on_air.tuned()
         self.async_write_ha_state()
@@ -176,7 +216,6 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        """A station that has left the dial is no longer the choice."""
-        if self._attr_current_option not in self.options:
-            self._attr_current_option = None
+        """Follow the station's name. One that has left the dial is no longer the choice."""
+        self._keep(self.station)
         super()._handle_coordinator_update()
