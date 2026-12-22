@@ -151,8 +151,12 @@ def _from_home(request: web.Request, own: list[_Network] | None = None) -> bool:
     )
 
 
-def _icy_name(name: str) -> str:
-    """The icy-name header for a station: printable ASCII only, as a header must be."""
+def icy_name(name: str) -> str:
+    """The icy-name header for a station: printable ASCII only, as a header must be.
+
+    A speaker shows it as the title of what it is playing, which is how
+    resume.py knows one of these streams from other media.
+    """
     shown = "".join(c for c in f"Static {name}" if c.isprintable())
     return shown.encode("ascii", "replace").decode("ascii")
 
@@ -294,7 +298,7 @@ class StationStreamView(HomeAssistantView):
             headers={
                 "Content-Type": "audio/flac",
                 "Cache-Control": "no-store",
-                "icy-name": _icy_name(name),
+                "icy-name": icy_name(name),
             }
         )
         await response.prepare(request)
