@@ -14,6 +14,8 @@ so keeping it breaks no rule of Static's. A listen never waits for it: a name
 not ready yet opens with silence and is ready for the next one. With no
 text-to-speech set up, every listen opens with silence. A name that cannot be
 spoken is logged once, as a warning, and not tried again for RETRY_AFTER_S.
+The ffmpeg that turns the spoken sentence into samples is given up on with
+the rest after SPEAK_TIMEOUT_S, and is ended then, not left running.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
 from .schedule import Station
-from .station_audio import BYTES_PER_MS, CHANNELS, SAMPLE_RATE
+from .station_audio import BYTES_PER_MS, CHANNELS, SAMPLE_RATE, end_process
 from .tuner import tuned_reply
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,7 +51,13 @@ async def _to_samples(ffmpeg: str, audio: bytes) -> bytes:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )  # fmt: skip
-    samples, _ = await process.communicate(audio)
+    try:
+        samples, _ = await process.communicate(audio)
+    finally:
+        # Given up on, or called off as Home Assistant stops: nobody is left
+        # to read what it writes, and it would wait on that for ever.
+        if process.returncode is None:
+            await end_process(process)
     return samples
 
 
