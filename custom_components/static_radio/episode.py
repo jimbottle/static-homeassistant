@@ -16,6 +16,14 @@ asked for, and it follows the guide's "Playing from the middle":
   played without anywhere in the file, often at the end. ffmpeg makes its own
   Range requests, and it makes them to this machine: the relay at the bottom
   of this file passes each one on to audioUrl and the answer back.
+- An MP3 whose header mp3seek.py cannot read (a tag past 4 MB, or no frame
+  where the tag ends) is joined by its size, as the reference's last resort,
+  _seek_by_size in ProtocolHandler.pm: N is the live moment's share of the
+  bytes after the tag. Started at byte 0 instead, the listener would hear
+  the top of the episode in the live moment's place. Only when the host
+  does not say how big the file is does ffmpeg find the place itself,
+  through the relay. That is the last resort because ffmpeg reads an MP3
+  from its first byte to seek in it.
 - A host with no ranges is played from the top, as the guide says. The one
   file that cannot be is an MP4 with its index at the end, which needs a seek
   to the end and back: that one fails at once instead of being downloaded
@@ -54,7 +62,15 @@ from yarl import URL
 from .api import request_headers
 from .const import DOMAIN
 from .feed import REDIRECTS, FeedRefusedError, as_written, checked_get
-from .mp3seek import HEAD_BYTES, Mp3Info, RangeRequest, byte_for, first_frame, plan_probe
+from .mp3seek import (
+    HEAD_BYTES,
+    Mp3Info,
+    RangeRequest,
+    byte_for,
+    first_frame,
+    id3_size,
+    plan_probe,
+)
 from .schedule import Episode
 from .station_audio import EpisodeFailedError, EpisodeUnplayableError, OpenEpisode, Source
 
@@ -155,14 +171,18 @@ class _Host:
             if response is not None:
                 response.close()
 
-    async def mp3_byte(self, episode: Episode, head: bytes, total: int | None, at_ms: int) -> int:
-        """Where in an MP3 at_ms is; 0 when it has to start at the top."""
+    async def mp3_byte(
+        self, episode: Episode, head: bytes, total: int | None, at_ms: int
+    ) -> int | None:
+        """Where in an MP3 at_ms is: 0 at the top, None when the file gives no way to tell."""
+        if at_ms <= MIN_SEEK_MS:
+            return 0
         info: Mp3Info | RangeRequest | None = plan_probe(head, total)
         if isinstance(info, RangeRequest):
             frames = await self.ranged(episode.audio_url, info.start, info.length)
             info = first_frame(frames.data, info.start, total) if frames else None
-        if info is None or at_ms <= MIN_SEEK_MS:
-            return 0
+        if info is None:
+            return _byte_by_size(id3_size(head), total, at_ms, episode.duration_ms)
         return byte_for(info, at_ms / 1000, episode.duration_ms / 1000)
 
     def relayed(self, url: str, seek_ms: int) -> Source:
@@ -197,7 +217,11 @@ class _Host:
                 return Source(chunks=self.chunks(url, 0))
             if _is_mp3(head.data, head.total):
                 at = await self.mp3_byte(episode, head.data, head.total, start_ms)
-                return Source(chunks=self.chunks(url, at))
+                if at is not None:
+                    return Source(chunks=self.chunks(url, at))
+                # A tag, no frame that can be read, and no size to go by. From
+                # byte 0 this would be the top of the episode, not the live
+                # moment, so ffmpeg is left to find the place.
         except _FAILURES as err:
             raise EpisodeFailedError(str(err) or type(err).__name__) from err
         return self.relayed(url, start_ms if start_ms > MIN_SEEK_MS else 0)
@@ -225,6 +249,19 @@ def _is_mp3(head: bytes, total: int | None) -> bool:
         return True
     info = plan_probe(head, total)
     return isinstance(info, Mp3Info) and info.walked >= MIN_MP3_FRAMES
+
+
+def _byte_by_size(audio_start: int, total: int | None, at_ms: int, duration_ms: int) -> int | None:
+    """Where at_ms is by the file's size alone, as the reference's _seek_by_size.
+
+    The share of the episode's published length that has gone by, taken of
+    the bytes after the tag: right for a constant-bitrate file, close for the
+    rest. None when the host did not say how big the file is, or the tag says
+    the audio starts past its end.
+    """
+    if total is None or total <= audio_start or duration_ms <= 0:
+        return None
+    return audio_start + (total - audio_start) * at_ms // duration_ms
 
 
 def _index_at_end(head: bytes) -> bool:
