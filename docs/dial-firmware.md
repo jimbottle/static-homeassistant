@@ -8,12 +8,13 @@ Flashing the overlay in [`esphome/static-dial.yaml`](../esphome/static-dial.yaml
 gives the dial the full experience. This page says what changes, how to
 install it, how to go back, and what has been tried.
 
-**Status: checked by hand on the reference speaker on the 26.9.0 base,
-2026-11-20.** The dial tuned with each station's name said and its LED lit,
-round the whole dial, and a held turn changed the volume with the volume shown
-(see [Tried so far](#tried-so-far)). The overlay has since moved to the 26.11.0
-beta, and the dial on that build has not been checked by hand yet. Nor has the
-way back to stock.
+**Status: checked by hand on the reference speaker on the 26.11.0 beta base,
+2026-12-22.** The dial tuned with each station's name said and its LED lit,
+round the whole dial, a held turn changed the volume with the volume shown,
+and hold to tune, a timer and the mute switch behaved as on stock (see
+[Tried so far](#tried-so-far)). The way back to stock over the network, and
+the overlay put back after it, were tried the same day. The way back over USB
+has not been.
 
 ## What changes
 
@@ -81,11 +82,25 @@ lights whole under a held button.
   <https://github.com/esphome/home-assistant-voice-pe/releases> and send it
   with `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <address> --file <the image>`.
 
-Then remove the three "Static dial" entities Home Assistant no longer finds,
-and reload the integration: until then the double press does nothing. The
+Then reload the integration: until then the double press does nothing. The
 integration looks for the "Static dial" switch in Home Assistant's entity
-registry when it loads, and a switch the device no longer has stays there
-until it is removed.
+registry when it loads. On the reference install (Core 2026.12.2) the three
+"Static dial" entities left the registry by themselves when the device came
+back on stock; if yours still show, remove them before the reload.
+
+Tried on 2026-12-22, over the network to stock 26.9.0: the upload took 28 s,
+and the device rejoined the Wi-Fi it remembered from its first set-up and kept
+its name, its encryption key and its wake word. Putting the overlay back was
+the upload in [Install](#install), step 3. Check the volume after each flash:
+the reference speaker came back from the second one at 0.74, having been at
+0.10.
+
+One thing to know before staying on stock 26.9.0 with Core 2026.12.2: on the
+reference speaker, four of seven spoken requests kept listening for 4 to 12 s
+and were then misheard, on a silent speaker as well as a playing one. Back on
+the 26.11.0 base the next morning, twelve requests listened for 2 to 4 s and
+eleven were understood. This happens before the integration is asked
+anything, and the stock 26.11.0 beta itself was not tried.
 
 ## Tried so far
 
@@ -99,13 +114,14 @@ until it is removed.
 | A plain turn tunes: each name said, one LED per station, the station stopped on loaded | Verified 2026-11-20 |
 | On from the last station round to the first, by the dial and by "next Static station" | Verified 2026-11-20 |
 | A held turn changes the volume and the ring shows the volume | Verified 2026-11-20 |
-| Letting go of the button after a held turn, with Static playing, is not taken as a press: no click to stop Static, no long press | Not yet. Before 2026-12-14 the overlay let it through; the fix is in the overlay, not yet tried on the speaker |
+| Letting go of the button after a held turn, with Static playing, is not taken as a press: no click to stop Static, no long press | Verified 2026-12-22, letting go after about 2 s and after less than 1 s. Before 2026-12-14 the overlay let it through |
 | The wake word and a spoken request | Verified 2026-11-20 |
-| "Static dial: hold to tune", timers and the mute switch | Not yet |
-| Going back to stock, by USB and over the network | Not yet |
+| "Static dial: hold to tune", timers and the mute switch | Verified 2026-12-22 |
+| Going back to stock over the network, and the overlay put back | Done 2026-12-22, to stock 26.9.0 and back (see [Going back to stock](#going-back-to-stock)) |
+| Going back to stock by USB | Not yet |
 | Rebased on the 26.11.0 beta (wake word audio for Home Assistant 2026.12's second opinion), built with ESPHome 2026.11.0b4 | Done 2026-12-11: 2,871,167 bytes, 35.3 % of flash, 43.0 % of RAM; `wake_word_audio` buffer 1500 ms in the config |
 | 26.11.0 overlay flashed over the network | Done 2026-12-11. Name, key, wake word settings and the three dial entities kept; the new timer list entity appeared |
-| The dial on the 26.11.0 overlay | Not yet |
+| The dial on the 26.11.0 overlay | Verified 2026-12-22: every station round the dial both ways, one click at a time and on a quick turn |
 
 The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11. That beta is the
 firmware Home Assistant 2026.12's Labs "Next-generation voice" needs. To go back to the stable base,
