@@ -63,8 +63,25 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       # The stream tests decode and encode generated tones with real ffmpeg.
+      # The runner's apt has sat in this step until the job's cutoff twice
+      # (2026-12-14, 2026-12-20), and a re-run passed each time. So a stalled
+      # download is given up after 20 s and asked again, each apt run has a
+      # limit, the whole is tried twice, and a step that still cannot finish
+      # fails in minutes, not at the job's 15.
       - name: ffmpeg
-        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+        timeout-minutes: 10
+        run: |
+          command -v ffmpeg && exit 0
+          options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=60)
+          for try in 1 2; do
+            if sudo timeout 90 apt-get "${options[@]}" update &&
+              sudo timeout 240 apt-get "${options[@]}" install -y --no-install-recommends ffmpeg; then
+              exit 0
+            fi
+            echo "::warning::apt did not finish installing ffmpeg (try $try of 2)"
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       # The same gate contributors run locally: ruff, format, mypy, pytest.
       - run: scripts/verify.sh
 
