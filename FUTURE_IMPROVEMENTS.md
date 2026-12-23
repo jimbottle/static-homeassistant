@@ -50,9 +50,9 @@ The Voice Preview Edition's dial tunes on stock firmware after a double press
 of its button, and that is built. It has limits the firmware sets: the device
 sends only volume changes, so each click is read from one, the volume is put
 back afterwards and its display flickers. A fast turn arrives as one larger
-change and has not been checked by hand. The opt-in overlay in `esphome/` has
-none of these limits, at the cost of running custom firmware
-([docs/dial-firmware.md](docs/dial-firmware.md)). Doing better without it
+change; checked by hand on stock 26.9.0 on 2026-12-22, it worked. The opt-in
+overlay in `esphome/` has none of these limits, at the cost of running
+custom firmware ([docs/dial-firmware.md](docs/dial-firmware.md)). Doing better without it
 needs the stock firmware to report a turn of the dial as an event of its own.
 
 ## More than one speaker, measured
