@@ -415,12 +415,21 @@ async def test_an_ffmpeg_given_up_on_while_it_reads_a_name_is_not_left_running(
     stuck.write_text(f'#!/bin/sh\necho $$ > "{number}"\nexec sleep 60\n')
     stuck.chmod(0o755)
 
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(1):
-            await opening._to_samples(str(stuck), b"not a sound")
+    async def running() -> int:
+        """Its number, once it has started: a busy machine can take a while."""
+        while not (text := number.read_text().strip() if number.exists() else ""):
+            await asyncio.sleep(0.01)
+        return int(text)
+
+    speaking = asyncio.ensure_future(opening._to_samples(str(stuck), b"not a sound"))
+    async with asyncio.timeout(30):
+        pid = await running()
+    speaking.cancel()  # given up on, as the opening's own time limit does
+    with pytest.raises(asyncio.CancelledError):
+        await speaking
 
     with pytest.raises(ProcessLookupError):
-        os.kill(int(number.read_text()), 0)
+        os.kill(pid, 0)
 
 
 async def test_with_no_text_to_speech_the_opening_is_silence(
