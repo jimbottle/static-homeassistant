@@ -97,13 +97,16 @@ because the speaker fetches its stream from Home Assistant.
 | | Version |
 |---|---|
 | Home Assistant Core | 2026.12.2 (Python 3.14.10, ffmpeg 8.1) |
-| Music Assistant | 2.10.8 |
-| Speaker | Home Assistant Voice Preview Edition, stock firmware 26.9.0 (ESPHome 2026.6.0); the dial overlay also builds on the 26.11.0 beta (ESPHome 2026.11.0b4) |
+| Music Assistant | 2.10.8 and 2.10.16 |
+| Speaker | Home Assistant Voice Preview Edition: the dial overlay on the 26.11.0 beta (ESPHome 2026.11.0b4) for voice and the dial, and stock firmware 26.9.0 (ESPHome 2026.6.0) for the double-press dial |
 
 The tests run against Core 2026.12.2. The listening tests behind
 [docs/setup.md](docs/setup.md) and [docs/measurements.md](docs/measurements.md) were made
 in November 2026 on Core 2026.7.2 and Music Assistant 2.10.8; the reference install has
-run Core 2026.12.2 with Music Assistant 2.10.16 since December.
+run Core 2026.12.2 with Music Assistant 2.10.16 since December, and the dial and the
+spoken requests were tried again by hand on that install on 2026-12-22. On stock firmware
+26.9.0 with this Core release, spoken requests were slow to be heard out on the reference
+speaker: see [docs/dial-firmware.md](docs/dial-firmware.md#going-back-to-stock).
 
 Other speakers should work through Music Assistant or as plain media players, but none has
 been tried.
