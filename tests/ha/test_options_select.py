@@ -5,6 +5,8 @@ Speakers are stand-ins that record what they were asked to play; no stream is op
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
@@ -331,6 +333,55 @@ async def test_the_selector_lists_statics_stations_and_keeps_the_choice(
         for e in c["episodes"]
     }
     assert not any(str(url) in audio for _m, url, _d, _h in aioclient_mock.mock_calls)
+
+
+@pytest.mark.parametrize("second_fails", [False, True])
+async def test_of_two_tunes_at_once_the_last_asked_for_that_happens_is_kept(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    second_fails: bool,
+) -> None:
+    """The dial loading one station while a voice asks for another, say.
+
+    The speaker is handed the second last, so the second is kept, even when its
+    hand-over finishes first. If the second is refused, the first is kept.
+    """
+    gates: list[asyncio.Event] = []
+
+    async def play_media(call: ServiceCall) -> None:
+        gate = asyncio.Event()
+        gates.append(gate)
+        await gate.wait()
+        if second_fails and call.data["media_content_id"].split("?")[0].endswith("sleep_01.flac"):
+            raise HomeAssistantError("the speaker refused it")
+
+    hass.services.async_register("media_player", "play_media", play_media)
+    entry = _entry(hass, {CONF_SPEAKERS: [SPEAKER]})
+    await _set_up(hass, entry, aioclient_mock, schedule_text_with_links)
+    entity_id = _select_id(hass, entry, SPEAKER)
+
+    async def choose(option: str) -> None:
+        with contextlib.suppress(HomeAssistantError):
+            await hass.services.async_call(
+                "select", "select_option", {"entity_id": entity_id, "option": option}, blocking=True
+            )
+
+    first = hass.async_create_task(choose("Weird"))
+    while len(gates) < 1:
+        await asyncio.sleep(0)
+    second = hass.async_create_task(choose("Sleep"))
+    while len(gates) < 2:
+        await asyncio.sleep(0)
+
+    gates[1].set()  # the second hand-over ends first
+    await second
+    gates[0].set()
+    await first
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == ("Weird" if second_fails else "Sleep")
 
 
 async def test_a_name_that_is_not_statics_is_refused(
