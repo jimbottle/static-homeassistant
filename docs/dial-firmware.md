@@ -109,7 +109,7 @@ anything, and the stock 26.11.0 beta itself was not tried.
 | The overlay passes ESPHome 2026.6.0's config check | Done 2026-11-20 |
 | The overlay compiles in full with ESPHome 2026.6.0 | Done 2026-11-20: 2,852,224 bytes, 35.1 % of flash, 21.6 % of RAM |
 | The integration takes the overlay's clicks and sets the station number | Verified 2026-11-20 |
-| The integration switches "Static dial" on and off with playback | Tests only |
+| The integration switches "Static dial" on and off with playback | Verified 2026-12-14: on while Static played, off about 15 s after a stop. Again 2026-12-22: the dial tuned while Static played and was the volume dial again about 20 s after a stop |
 | Flashed on a device over the network, and over USB | Done 2026-11-20. The device kept its name and its encryption key, and Home Assistant found the three new entities |
 | A plain turn tunes: each name said, one LED per station, the station stopped on loaded | Verified 2026-11-20 |
 | On from the last station round to the first, by the dial and by "next Static station" | Verified 2026-11-20 |

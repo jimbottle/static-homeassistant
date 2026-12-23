@@ -57,7 +57,7 @@ changes, what you give up, and how to go back.
 
 | # | Step | How to tell it worked | Status |
 |---|---|---|---|
-| 14 | Optional: compile and flash `esphome/static-dial.yaml` (see [dial-firmware.md](dial-firmware.md)). | The device gains "Static dial", "Static dial: hold to tune" and "Static dial station". With Static playing, a turn of the dial says the next station and one LED moves with it; with Static stopped, a turn is the volume. | Verified 2026-11-20: each name said and one LED moving with it, round the whole dial, and the volume by a held turn. "Static dial: hold to tune": not yet verified |
+| 14 | Optional: compile and flash `esphome/static-dial.yaml` (see [dial-firmware.md](dial-firmware.md)). | The device gains "Static dial", "Static dial: hold to tune" and "Static dial station". With Static playing, a turn of the dial says the next station and one LED moves with it; with Static stopped, a turn is the volume. | Verified 2026-11-20 on the 26.9.0 base and 2026-12-22 on the 26.11.0 base: each name said and one LED moving with it, round the whole dial, and the volume by a held turn. "Static dial: hold to tune": verified 2026-12-22 |
 
 ## Known setup snags
 
