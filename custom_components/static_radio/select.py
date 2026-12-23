@@ -115,6 +115,11 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         self._attr_current_option = None
         self._station_id: str | None = None
         self._on_air: OnAir | None = None
+        # Hand-overs counted as they begin, and the count of the latest kept.
+        # Two can overlap (the dial loading one while a voice asks for
+        # another), and the slower to finish must not undo the later choice.
+        self._begun = 0
+        self._kept = 0
 
     async def async_added_to_hass(self) -> None:
         """Come back to the station chosen before the restart, if it is still on the dial."""
@@ -169,7 +174,13 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         return self.coordinator.data.station(self._station_id)
 
     async def async_tune(self, station: Station, *, say: bool) -> None:
-        """Start the station on the speaker, then keep it as the choice."""
+        """Start the station on the speaker, then keep it as the choice.
+
+        Unless a hand-over begun after this one has been kept already: the
+        speaker was handed that one last, so this one is not its station.
+        """
+        self._begun += 1
+        begun = self._begun
         if self._on_air is not None:
             # A player can report idle for a moment while it changes streams.
             self._on_air.starting()
@@ -181,11 +192,23 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
             if self._on_air is not None:
                 self._on_air.failed()
             raise
-        self.note(station)
+        if begun > self._kept:
+            self._note(station, begun)
+        elif self._on_air is not None:
+            self._on_air.tuned()
 
     @callback
     def note(self, station: Station) -> None:
-        """Keep a station as the choice: the speaker has been handed its stream."""
+        """Keep a station as the choice: the speaker has been handed its stream.
+
+        Called from outside (the media browser), it is the latest choice, over
+        any hand-over begun before it and still under way.
+        """
+        self._note(station, self._begun)
+
+    @callback
+    def _note(self, station: Station, begun: int) -> None:
+        self._kept = begun
         self._keep(station)
         if self._on_air is not None:
             self._on_air.tuned()
