@@ -754,6 +754,30 @@ class SlowWithBulletins(Host):
         return await super().open(ep, start_ms)
 
 
+def test_silence_stands_in_for_a_slow_bulletin_while_the_stream_is_on_time() -> None:
+    """With a real clock: on time, a bulletin's slow host is covered like any other's.
+
+    Waiting with nothing sent is for a stream already behind. On time, it would
+    let the speaker run dry and leave the stream behind for good.
+    """
+    host = Host({"b": steps(8000), "two": tone(880, 3000)}, slow_s=1.8)
+    started = time.time()
+    schedule = schedule_of(
+        episode("b", 8000, bulletin=True),
+        episode("two", 3000),
+        first_starts_ms=int(started * 1000) + LEAD_MS + OPENING_MS,
+    )
+    total = OPENING_MS + 8000
+    pcm = collect(listen_to(schedule, host, clock=lambda: int(time.time() * 1000)), total)
+    at = OPENING_MS
+    # The reader had 3.2 s in hand and silence starts once that falls under
+    # 2 s, so about 0.6 s of the bulletin is covered before its host answers.
+    assert loudness(part(pcm, at, at + 300)) == 0
+    for second in range(3, 7):
+        heard = part(pcm, at + second * 1000 + 150, at + second * 1000 + 850)
+        assert pitch(heard) == pytest.approx(step_hz(second), abs=8), second
+
+
 def test_no_silence_stands_in_for_a_bulletin_while_the_stream_is_behind() -> None:
     """Behind already, silence keeps no place on the clock: it only takes the bulletin's start."""
     host = SlowWithBulletins(
@@ -884,7 +908,9 @@ def test_a_step_in_the_wall_clock_leaves_the_pace_alone(monkeypatch: pytest.Monk
         open_episode=host.open,
         ffmpeg=FFMPEG or "ffmpeg",
     )
-    assert take_everything_for(listen, 2) // BYTES_PER_MS > 10_000
+    # Held to the 10 s it may run ahead, plus the 2 s that pass: about 12 s.
+    # Paced on the wall clock instead, it would stop at 10 s.
+    assert take_everything_for(listen, 2) // BYTES_PER_MS > 11_000
 
 
 def test_samples_split_across_reads_are_kept_whole(tmp_path: Path) -> None:

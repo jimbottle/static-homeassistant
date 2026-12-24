@@ -262,6 +262,60 @@ async def test_the_sensor_changes_when_the_station_moves_on(
         assert state.attributes["support_url"] is None
 
 
+async def test_a_shows_support_link_does_not_carry_over_onto_the_bulletin_after_it(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    schedule: Schedule,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The first show with a feed that a bulletin follows, on any station.
+    found: tuple[str, datetime] | None = None
+    for station in schedule.stations:
+        when = FIXTURE_NOW
+        for _ in range(500):
+            now = _live(schedule, station.station_id, when)
+            boundary = when + timedelta(milliseconds=now.next_at_ms - _ms(when))
+            after = _live(schedule, station.station_id, boundary).episode
+            if not now.episode.is_bulletin and now.episode.feed_url and after.is_bulletin:
+                found = (station.station_id, boundary)
+                break
+            when = boundary
+        if found is not None:
+            break
+    assert found is not None
+    station_id, boundary = found
+
+    freezer.move_to(boundary - timedelta(seconds=1))
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    await _set_up(hass, entry)
+    assert _state(hass, entry, station_id).attributes["support_url"] == SUPPORT
+
+    await _move_to(hass, freezer, boundary)
+    state = _state(hass, entry, station_id)
+    assert state.attributes["bulletin"] is True
+    assert state.attributes["support_url"] is None
+
+
+async def test_an_episode_page_that_is_not_a_web_address_is_not_offered(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    schedule: Schedule,
+) -> None:
+    station_id = _station_on(schedule, FIXTURE_NOW, bulletin=False)
+    live_id = _live(schedule, station_id, FIXTURE_NOW).episode.episode_id
+    raw: dict[str, Any] = json.loads(schedule_text)
+    for episode in raw["categories"][station_id]["episodes"]:
+        if episode["episodeId"] == live_id:
+            episode["episodeUrl"] = "javascript:alert(1)"
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    await _set_up(hass, entry)
+    assert _state(hass, entry, station_id).attributes["episode_url"] is None
+
+
 async def test_the_sensors_follow_the_schedule_in_hand_past_its_day(
     hass: HomeAssistant,
     entry: MockConfigEntry,

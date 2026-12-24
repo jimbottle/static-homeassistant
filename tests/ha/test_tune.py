@@ -455,11 +455,11 @@ async def test_the_speaker_spoken_to_is_found_by_device_then_by_room(
     owner = MockConfigEntry(domain="test")
     owner.add_to_hass(hass)
     devices, entities, areas = dr.async_get(hass), er.async_get(hass), ar.async_get(hass)
-    kitchen, office = areas.async_create("Kitchen"), areas.async_create("Office")
-    # The kitchen's voice device is its own speaker. The office's is a separate
-    # device from the player that makes sound there, in the same room.
+    office = areas.async_create("Office")
+    # The kitchen's voice device is its own speaker, and in no room, so only
+    # the device itself can find it. The office's is a separate device from
+    # the player that makes sound there, in the same room.
     puck = devices.async_get_or_create(config_entry_id=owner.entry_id, identifiers={("t", "k")})
-    devices.async_update_device(puck.id, area_id=kitchen.id)
     entities.async_get_or_create(
         "media_player", "esphome", "k", suggested_object_id="kitchen_speaker", device_id=puck.id
     )
