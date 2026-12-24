@@ -935,6 +935,48 @@ def test_samples_split_across_reads_are_kept_whole(tmp_path: Path) -> None:
     assert pcm[OPENING_MS * BYTES_PER_MS :] == pattern[: 3000 * BYTES_PER_MS]
 
 
+def test_part_of_a_sample_read_before_a_stall_stays_before_the_silence(tmp_path: Path) -> None:
+    """With a real clock: the stretch silence stood in for is dropped after the part sample.
+
+    The pattern has no zero byte, so the silence stands out, and repeats every
+    251 bytes, so a byte out of place shows: every byte not silenced is the
+    pattern's byte for that moment.
+    """
+    total_ms = 6000
+    pattern = bytes(1 + i % 251 for i in range(total_ms * BYTES_PER_MS))
+    fake = tmp_path / "ffmpeg"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        f"data = bytes(1 + i % 251 for i in range({len(pattern)}))\n"
+        "sys.stdout.buffer.write(data[:4001])\n"  # whole samples, and one byte of the next
+        "sys.stdout.buffer.flush()\n"
+        "time.sleep(2.5)\n"  # the reader's 3.2 s in hand falls under 2 s: silence stands in
+        "sys.stdout.buffer.write(data[4001:])\n"
+        "sys.stdout.buffer.flush()\n"
+    )
+    fake.chmod(0o755)
+    host = Host({})
+    host.paths["one"] = "made-up"
+    started = time.time()
+    schedule = schedule_of(
+        episode("one", total_ms), first_starts_ms=int(started * 1000) + LEAD_MS + OPENING_MS
+    )
+    listen = dataclasses.replace(
+        listen_to(schedule, host, clock=lambda: int(time.time() * 1000)), ffmpeg=str(fake)
+    )
+    # Read to 0.1 s short of the episode's end: on a real clock the stream can
+    # connect a millisecond or two after `started`, and the gap then begins sooner.
+    pcm = collect(listen, OPENING_MS + total_ms - 100)[OPENING_MS * BYTES_PER_MS :]
+    quiet_from = pcm.index(0)
+    quiet_to = quiet_from
+    while pcm[quiet_to] == 0:
+        quiet_to += 1
+    assert quiet_to > quiet_from  # silence did stand in
+    assert pcm[:quiet_from] == pattern[:quiet_from]
+    assert pcm[quiet_to:] == pattern[quiet_to : len(pcm)]
+
+
 def test_an_ffmpeg_that_cannot_be_started_costs_the_episode_not_the_listen(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
