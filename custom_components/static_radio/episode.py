@@ -27,7 +27,11 @@ asked for, and it follows the guide's "Playing from the middle":
 - A host with no ranges is played from the top, as the guide says. The one
   file that cannot be is an MP4 with its index at the end, which needs a seek
   to the end and back: that one fails at once instead of being downloaded
-  whole for no sound.
+  whole for no sound. A host that refuses the first ranged read (a 403 or a
+  503, say) is treated as one with no ranges, and played from the top: the
+  guide's own sample reads the file's size from that first answer and,
+  finding none, asks again with no Range, whatever the answer's status.
+  With nothing read, the check for an MP4's index cannot be made then.
 
 The host belongs to a third party and can redirect anywhere, and Home
 Assistant sits inside a home network. So every request made here, the relay's
