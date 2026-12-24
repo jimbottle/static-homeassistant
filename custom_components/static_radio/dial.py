@@ -70,7 +70,11 @@ speaker this file:
   speaker and off when it stops, so that the dial is the volume dial for
   everything else. The device can answer a request late, after the dial has
   read its old state again, so each answer to one of the dial's requests is
-  checked against what is wanted by then;
+  checked against what is wanted by then. When this file stops watching the
+  dial (the integration unloads, or the speaker or its button is taken off
+  the Configure screen) the switch is turned off too: left on with nobody
+  watching, a turn would move neither the station nor the volume. A reload
+  turns it off, and on again if Static still plays;
 - keeps the device's "Static dial station" number at the dial's place, which
   the firmware shows as one lit LED of its ring while the dial is turned. A
   place past the number's highest value has no LED, and is sent as 0.
@@ -131,6 +135,10 @@ ARM_PRESS = "double_press"  # the button event that arms the dial
 FIRMWARE_CLICKS = {"dial_clockwise": 1, "dial_anticlockwise": -1}
 FIRMWARE_SWITCH = "static_dial"  # the firmware switch's object id (see _esphome_key)
 FIRMWARE_PLACE = "static_dial_station"  # and that of the number its LED ring shows
+# The context id of the integration's last request to each of a device's
+# entities. Shared by every Dial, so that a reload's new one takes the old
+# one's late answer for the integration's own, and not for a hand on the switch.
+ASKED_KEY = f"{DOMAIN}_dial_asked"
 
 _GONE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
@@ -232,7 +240,7 @@ class Dial:
         pressed = hass.states.get(button)
         self._last_press = pressed.state if pressed is not None else None  # its stamp
         self._clicked_until = 0.0  # custom firmware: the dial keeps its place until then
-        self._asked: dict[str, str] = {}  # the context id of the dial's last request, by entity
+        self._asked: dict[str, str] = hass.data.setdefault(ASKED_KEY, {})
         self._switch = _firmware_entity(hass, button, "switch", FIRMWARE_SWITCH)
         self._place = _firmware_entity(hass, button, "number", FIRMWARE_PLACE)
         self._selector = selector
@@ -250,13 +258,17 @@ class Dial:
             self._follow()
 
     def stop(self) -> None:
-        """Stop watching, for good."""
+        """Stop watching, for good, and give the device its volume dial back."""
         for unwatch in self._unwatch:
             unwatch()
         self._cancel_rests()
         if self._disarm is not None:
             self._disarm()
             self._disarm = None
+        # Asked like any of the dial's requests, so that after a reload the new
+        # Dial knows the answer for one and turns the switch on again if Static
+        # still plays, however late the device answers.
+        self._ask(self._switch, "switch", "turn_off", {}, False)
 
     def _cancel_rests(self) -> None:
         for waiting in (self._say_rest, self._tune_rest):
