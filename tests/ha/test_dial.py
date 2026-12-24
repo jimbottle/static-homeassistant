@@ -355,6 +355,55 @@ async def test_a_volume_somebody_set_is_kept_and_is_not_a_click(
     assert len(played) == 1
 
 
+@pytest.mark.parametrize("aimed_at", [OWN, SPEAKER])
+async def test_a_volume_set_by_voice_is_kept_and_is_not_a_click(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    aimed_at: str,
+) -> None:
+    """ "Set the volume to 50 percent", said to the device just after a double press.
+
+    Home Assistant's voice satellite asks under a bare Context(), with no user
+    in it, so the change cannot be told from clicks by its context alone.
+    """
+    asked: list[tuple[str, float]] = []
+
+    async def volume_set(call: ServiceCall) -> None:
+        asked.append((call.data["entity_id"], call.data["volume_level"]))
+        # The device reports the new volume: under the call's context when its
+        # own player was asked, under none when another player passed it on.
+        context = call.context if call.data["entity_id"] == OWN else None
+        hass.states.async_set(
+            OWN, "idle", {"volume_level": call.data["volume_level"]}, context=context
+        )
+
+    hass.services.async_register("media_player", "volume_set", volume_set)
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await _press(hass, freezer, "double_press")
+
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": aimed_at, "volume_level": 0.50},
+        blocking=True,
+        context=Context(),
+    )
+    await hass.async_block_till_done()
+    await _rest(hass, freezer, REST_S)
+    assert asked == [(aimed_at, 0.50)]  # nothing put back
+    assert played == []
+
+    # It is the volume kept from then on: a click is put back to it.
+    await _rest(hass, freezer, 5)
+    await _turn(hass, 0.55)
+    await _rest(hass, freezer, REST_S)
+    assert asked[-1] == (SPEAKER, 0.50)
+    assert len(played) == 1
+
+
 async def test_a_press_remembered_across_a_restart_does_not_arm_the_dial_and_a_new_one_does(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
