@@ -34,24 +34,29 @@ say) neither holds a stream back nor lets it run further ahead.
 Silence that stands in for an episode still on its way is held to the clock,
 and whatever part of the episode that silence covered is dropped when it
 arrives, so a slow host costs a listener some of the episode and never their
-place in it.
+place in it. Once the speaker holds under FILL_BELOW_MS, silence goes out for
+each step that goes by with nothing else sent, so it is never left with
+nothing to play.
 
 A stream can still fall behind the clock: a speaker stops reading for some
 seconds, or a host sends an episode slower than it plays. What is behind
 cannot be heard on time whatever is sent, and sent late it would stay late
-for as long as the speaker listened. So where an episode ends, a stream more
-than LATE_MS behind leaves out what it must to be live again: first the
-silence between episodes, then as much of the shows that follow as it has
-to, joining a show where a listener tuning in then would join it. It never
-leaves out any part of a bulletin to do so: a bulletin is played from its
-start, late, and the rest is made up after it (segments.py). Nor does
+for as long as the speaker listened. So a stream more than LATE_MS behind
+leaves out what is late, and is live again. Within an episode it drops the
+late part of what the host sends, and asks for nothing again. Where an
+episode ends it leaves out the silence between episodes first, then as much
+of the shows that follow as it has to, joining a show where a listener
+tuning in then would join it. This is how Static's own players keep to the
+live moment: static-chumby drops late audio to catch up (audio.c), and
+static-playdate skips ahead once it is RESYNC_MS behind (player.c). A host
+slower than playback is therefore heard as silence, as it is on theirs.
+
+No part of a bulletin is ever left out to catch up: a bulletin is played from
+its start, late, and the time is made up after it (segments.py). Nor does
 silence stand in for a bulletin's start while the stream is behind, as it
 does for an episode still on its way: behind already, that silence would
 keep no place on the clock and only take some of the bulletin. Its host is
-waited for instead, for up to BULLETIN_WAIT_MS. This is the reference
-player's rule too: it finds what is live from the clock at every episode's
-end (_schedule_end in ProtocolHandler.pm). Within an episode a late stream
-stays late.
+waited for instead, for up to BULLETIN_WAIT_MS.
 
 Every piece here that holds a process or a download is closed by name when
 the stream ends (contextlib.aclosing), never left for the garbage collector:
@@ -108,10 +113,10 @@ FILL_BELOW_MS = 2000
 # a radio stream and its speakers' feed up to 30 s more, so this starves no
 # player of what it buffers and stops a reader that takes all it is given.
 MAX_AHEAD_MS = 60_000
-# How far behind the clock a stream may be where an episode ends before it
-# leaves something out to be live again. Under this it is left alone: a jump
-# is heard, and a second is within what a speaker's own buffer comes and goes by.
-LATE_MS = 1000
+# How far behind the clock a stream may be, anywhere, before it leaves out
+# what is late to be live again: Static's Playdate player's RESYNC_MS
+# (player.c in static-playdate). Under this it is left alone.
+LATE_MS = 400
 # How long a stream that is behind waits for a bulletin's host with nothing
 # sent, so that the bulletin is played from its start. A speaker cannot be
 # left with nothing for long: after this, silence stands in as for any episode.
@@ -251,9 +256,9 @@ class _Sent:
         """
         return max(0, -(self._lead_ms + self.ahead_ms()))
 
-    def leave_out(self, ms: int) -> None:
-        """Move on along the timeline without sending what was there."""
-        self.bytes += ms * BYTES_PER_MS
+    def leave_out(self, size: int) -> None:
+        """Move on along the timeline by size bytes of stream without sending them."""
+        self.bytes += size
 
 
 # The kinds of file an episode can be, by ffmpeg's names for them. Anything
@@ -412,6 +417,19 @@ class _Slot:
         self.left -= step
         return bytes(step)
 
+    def catch_up(self, sent: _Sent) -> int:
+        """Leave out what is late if the stream is behind: the bytes of samples to drop.
+
+        Never in a bulletin, which is played on from where it is, however late.
+        """
+        late_ms = sent.late_ms()
+        if self.bulletin or late_ms <= LATE_MS:
+            return 0
+        size = min(late_ms * BYTES_PER_MS, self.left)
+        self.left -= size
+        sent.leave_out(size)
+        return size
+
 
 async def _pause(sent: _Sent, slot: _Slot) -> AsyncGenerator[bytes]:
     """The wait before a retry, on the clock, covered with silence only if needed."""
@@ -429,34 +447,44 @@ async def _one_try(
     """Decode the episode from where the slot has got to, until it ends or the slot does."""
     at_ms = segment.start_ms + segment.audio_ms - slot.left // BYTES_PER_MS
     decoder = _Decoder(listen, segment.episode, at_ms)
-    skip = 0  # samples that silence already stood in for while this try was slow
+    skip = 0  # samples left out already: silence stood in for them, or they were late
     tail = b""  # bytes short of a whole sample frame, kept for the next read
     reading = asyncio.ensure_future(decoder.read())
     slot.heard = 0
+    waited_ms = 0  # time waited on the host that nothing sent has covered yet
     try:
         while slot.left > 0:
+            began_ms = listen.pace_ms()
             done, _ = await asyncio.wait({reading}, timeout=STEP_MS / 1000)
-            if not done:
-                if step := slot.fill(sent):
-                    skip += len(step)
-                    yield step
-                continue
-            data = reading.result()
-            if not data:
-                break
-            reading = asyncio.ensure_future(decoder.read())
-            # The part sample left from the last read comes before the stretch
-            # the silence stood in for, so it is joined first and dropped with it.
-            data = tail + data
-            dropped = min(skip, len(data))
-            skip -= dropped
-            data = data[dropped:]
-            whole = len(data) - len(data) % FRAME_BYTES
-            data, tail = data[:whole][: slot.left], data[whole:]
-            if data:
-                slot.left -= len(data)
-                slot.heard += len(data)
-                yield data
+            waited_ms += listen.pace_ms() - began_ms
+            if done:
+                data = reading.result()
+                if not data:
+                    break
+                reading = asyncio.ensure_future(decoder.read())
+                skip += slot.catch_up(sent)
+                # The part sample left from the last read comes before the stretch
+                # left out, so it is joined first and dropped with it.
+                data = tail + data
+                dropped = min(skip, len(data))
+                skip -= dropped
+                data = data[dropped:]
+                whole = len(data) - len(data) % FRAME_BYTES
+                data, tail = data[:whole][: slot.left], data[whole:]
+                if data:
+                    slot.left -= len(data)
+                    slot.heard += len(data)
+                    waited_ms = 0
+                    yield data
+                    continue
+                if waited_ms < STEP_MS:
+                    continue
+                # All the host sent was left out, and has been for a step: the
+                # speaker needs something to play all the same.
+            if step := slot.fill(sent):
+                skip += len(step)
+                waited_ms = max(0, waited_ms - STEP_MS)
+                yield step
     finally:
         reading.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -523,7 +551,7 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
             if late_ms > LATE_MS:
                 # Behind the clock where an episode ends: live again from here.
                 at_ms = heard_at_ms(sent.connected_ms, listen.lead_ms, sent.ms)
-                sent.leave_out(catch_up_ms(schedule, station, at_ms, late_ms))
+                sent.leave_out(catch_up_ms(schedule, station, at_ms, late_ms) * BYTES_PER_MS)
             at_ms = heard_at_ms(sent.connected_ms, listen.lead_ms, sent.ms)
             segment = segment_at(schedule, station, at_ms)
         if segment is None:
@@ -543,7 +571,7 @@ async def station_pcm(listen: Listen) -> AsyncGenerator[bytes]:
             # The silence after an episode is the first thing a late stream
             # leaves out: it costs a listener nothing of any show.
             left_out_ms = min(late_ms, quiet_ms)
-            sent.leave_out(left_out_ms)
+            sent.leave_out(left_out_ms * BYTES_PER_MS)
             quiet_ms -= left_out_ms
         for piece in _quiet(quiet_ms * BYTES_PER_MS):
             sent.bytes += len(piece)

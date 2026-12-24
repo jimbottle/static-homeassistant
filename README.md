@@ -200,11 +200,14 @@ episode joins at the live moment. A show host that is slow to answer makes that 
 longer; it does not make the stream late.
 
 A stream can still fall behind the clock: a speaker stops reading for a few seconds, or a
-host sends an episode slower than it plays. Where that episode ends, the stream comes back
-to live. It leaves out the silence between episodes first, then as much of the shows that
-follow as it has to. It never cuts a bulletin to catch up: a bulletin is played from its
-start, late, and the rest is made up after it. Within an episode a stream that has fallen
-behind stays behind until the episode ends: nothing in it is skipped to catch up.
+host sends an episode slower than it plays. Once it is more than 0.4 s behind, it leaves
+out what is late and is live again, as Static's own
+[Chumby](https://github.com/madewith-bestpractice/static-chumby) and
+[Playdate](https://github.com/madewith-bestpractice/static-playdate) players do. Within
+an episode it drops the late part. Where an episode ends it leaves out the silence between
+episodes first, then as much of the shows that follow as it has to. A host slower than
+playback is heard as silence. It never cuts a bulletin to catch up: a bulletin is played
+from its start, late, and the time is made up after it.
 
 The measurements are in [docs/measurements.md](docs/measurements.md).
 
