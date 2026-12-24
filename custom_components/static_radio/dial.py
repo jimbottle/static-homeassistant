@@ -50,6 +50,15 @@ that would walk the volume up. A change that lands exactly on 0 or 1 is a
 click against the end of the range, however small, and never a volume to
 keep: keeping 0 would leave the speaker muted.
 
+Somebody setting the volume is told by the change's context, which carries
+the person, or by a request for it just before. Home Assistant's voice
+satellite asks with no person in its context, so "set the volume to 50
+percent" said just after a double press would otherwise be five clicks. A
+volume asked of the device's player or of the tuned speaker, other than by
+this file, makes the change it causes somebody's: by the request's context
+when the device's own player was asked, and within SOMEONE_S of the request
+when another player passed it on with a context of its own.
+
 The volume is put back through the speaker chosen on the Configure screen and
 not through the device's own player, which a home may keep hands off. If the
 device reports a click in the same update as the volume being put back, Home
@@ -82,11 +91,19 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_DOMAIN,
+    ATTR_ENTITY_ID,
+    ATTR_SERVICE,
+    ATTR_SERVICE_DATA,
+    EVENT_CALL_SERVICE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Context,
@@ -126,6 +143,8 @@ STEP = 0.05  # the volume change of one click, of a full range of 1
 TUNE_LIMIT_S = 30.0  # a load takes 2 to 3 s (measured); one still going after this is given up
 STEP_SLACK = 0.006  # a player that keeps whole percents rounds a step by up to this
 DRIFT = 0.02  # a change smaller than this that is not a step is the device, not a person
+SOMEONE_S = 3.0  # a volume change this soon after somebody asked for one is theirs
+VOLUME_ACTIONS = ("volume_set", "volume_up", "volume_down")  # what moves volume_level
 ARM_PRESS = "double_press"  # the button event that arms the dial
 # The custom firmware's events for one click of the dial, and which way it went.
 FIRMWARE_CLICKS = {"dial_clockwise": 1, "dial_anticlockwise": -1}
@@ -220,6 +239,9 @@ class Dial:
         self._armed_until = 0.0
         self._home: float | None = None  # the volume to keep, as it was when armed
         self._putting_back = False
+        self._own_volume: str | None = None  # the context id of the dial's last put back
+        self._volume_asked: str | None = None  # that of somebody's last volume request
+        self._volume_asked_at = float("-inf")  # and when it was made, on the monotonic clock
         self._target: Station | None = None  # the station the dial is on, while armed
         self._from: str | None = None  # the station id the dial started from or last loaded
         self._loading: str | None = None  # the station id the dial is loading right now
@@ -241,6 +263,9 @@ class Dial:
                 hass, list({button, self._volume_player}), self._changed
             ),
             async_track_state_report_event(hass, button, self._reported),
+            hass.bus.async_listen(
+                EVENT_CALL_SERVICE, self._volume_requested, event_filter=self._is_volume_request
+            ),
         ]
         if self._switch is not None or self._place is not None:
             watched = [e for e in (selector, self._switch, self._place) if e is not None]
@@ -326,7 +351,12 @@ class Dial:
             if abs(change) <= STEP_SLACK:
                 return
         clicks = clicks_in(change)
-        by_someone = new.context.user_id is not None or new.context.parent_id is not None
+        by_someone = (
+            new.context.user_id is not None
+            or new.context.parent_id is not None
+            or new.context.id == self._volume_asked
+            or time.monotonic() - self._volume_asked_at <= SOMEONE_S
+        )
         at_an_end = now <= STEP_SLACK or now >= 1 - STEP_SLACK  # the device reports 7e-9 for 0
         if not by_someone and not clicks and at_an_end:
             clicks = 1 if change > 0 else -1  # a click cut short by the end of the range
@@ -339,6 +369,24 @@ class Dial:
         self._keep_armed()
         self._put_back()
         self._turn(clicks)
+
+    @callback
+    def _is_volume_request(self, data: Mapping[str, Any]) -> bool:
+        """Whether a service call asks for a volume on the device's player or the speaker."""
+        if data.get(ATTR_DOMAIN) != "media_player" or data.get(ATTR_SERVICE) not in VOLUME_ACTIONS:
+            return False
+        service_data = data.get(ATTR_SERVICE_DATA) or {}
+        targets = service_data.get(ATTR_ENTITY_ID) if isinstance(service_data, Mapping) else None
+        aimed = [targets] if isinstance(targets, str) else targets
+        return isinstance(aimed, list) and bool({self._volume_player, self._speaker} & set(aimed))
+
+    @callback
+    def _volume_requested(self, event: Event[Mapping[str, Any]]) -> None:
+        """Somebody asked for a volume: the change it brings is theirs, not clicks."""
+        if event.context.id == self._own_volume:
+            return
+        self._volume_asked = event.context.id
+        self._volume_asked_at = time.monotonic()
 
     def _arm(self) -> None:
         state = self._hass.states.get(self._volume_player)
@@ -375,12 +423,15 @@ class Dial:
         )
 
     async def _set_volume(self) -> None:
+        context = Context()  # known for the dial's own, so not taken for somebody's
+        self._own_volume = context.id
         try:
             await self._hass.services.async_call(
                 "media_player",
                 "volume_set",
                 {ATTR_ENTITY_ID: self._speaker, "volume_level": self._home},
                 blocking=True,
+                context=context,
             )
         except HomeAssistantError as err:
             self._putting_back = False
