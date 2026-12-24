@@ -86,7 +86,10 @@ speaker this file:
   turns it off, and on again if Static still plays;
 - keeps the device's "Static dial station" number at the dial's place, which
   the firmware shows as one lit LED of its ring while the dial is turned. A
-  place past the number's highest value has no LED, and is sent as 0.
+  place past the number's highest value has no LED, and is sent as 0;
+- follows the speaker's station selector, the switch and the number under
+  new entity ids when somebody renames one, which does not reload the
+  integration.
 """
 
 from __future__ import annotations
@@ -275,10 +278,13 @@ class Dial:
                 EVENT_CALL_SERVICE, self._volume_requested, event_filter=self._is_volume_request
             ),
         ]
+        self._unwatch_firmware: CALLBACK_TYPE | None = None
         if self._switch is not None or self._place is not None:
-            watched = [e for e in (selector, self._switch, self._place) if e is not None]
+            self._watch_firmware()
             self._unwatch.append(
-                async_track_state_change_event(hass, watched, self._firmware_changed)
+                hass.bus.async_listen(
+                    er.EVENT_ENTITY_REGISTRY_UPDATED, self._renamed, event_filter=self._is_renamed
+                )
             )
             self._follow()
 
@@ -286,6 +292,9 @@ class Dial:
         """Stop watching, for good, and give the device its volume dial back."""
         for unwatch in self._unwatch:
             unwatch()
+        if self._unwatch_firmware is not None:
+            self._unwatch_firmware()
+            self._unwatch_firmware = None
         self._cancel_rests()
         if self._disarm is not None:
             self._disarm()
@@ -458,6 +467,35 @@ class Dial:
             self._target = None  # the dial starts from the station the speaker is on
         self._clicked_until = now + ARMED_S
         self._turn(clicks)
+
+    def _watch_firmware(self) -> None:
+        """Watch the selector, the switch and the number, under the ids they have now."""
+        if self._unwatch_firmware is not None:
+            self._unwatch_firmware()
+        watched = [e for e in (self._selector, self._switch, self._place) if e is not None]
+        self._unwatch_firmware = async_track_state_change_event(
+            self._hass, watched, self._firmware_changed
+        )
+
+    @callback
+    def _is_renamed(self, data: er.EventEntityRegistryUpdatedData) -> bool:
+        """Whether a registry change gave one of the watched entities a new id."""
+        old = data.get("old_entity_id")
+        return old is not None and old in (self._selector, self._switch, self._place)
+
+    @callback
+    def _renamed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        old, new = event.data.get("old_entity_id"), event.data["entity_id"]
+        if self._selector == old:
+            self._selector = new
+        if self._switch == old:
+            self._switch = new
+        if self._place == old:
+            self._place = new
+        if old is not None and old in self._asked:
+            self._asked[new] = self._asked.pop(old)
+        self._watch_firmware()
+        self._follow()
 
     @callback
     def _firmware_changed(self, event: Event[EventStateChangedData]) -> None:

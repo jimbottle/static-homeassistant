@@ -816,7 +816,9 @@ def device(hass: HomeAssistant) -> None:
             hass.states.async_set(entity_id, "on" if call.service == "turn_on" else "off")
 
     async def set_value(call: ServiceCall) -> None:
-        hass.states.async_set(PLACE, str(float(call.data["value"])))
+        targets = call.data["entity_id"]
+        for entity_id in [targets] if isinstance(targets, str) else targets:
+            hass.states.async_set(entity_id, str(float(call.data["value"])))
 
     hass.services.async_register("switch", "turn_on", turn)
     hass.services.async_register("switch", "turn_off", turn)
@@ -947,6 +949,45 @@ async def test_custom_firmware_is_shown_the_station_again_when_the_integration_r
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _state(hass, PLACE) == "4.0"
+
+
+@pytest.mark.parametrize("renamed", ["selector", "switch", "place"])
+async def test_custom_firmware_is_followed_after_an_entity_is_renamed(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    played: list[ServiceCall],
+    device: None,
+    renamed: str,
+) -> None:
+    # Renaming an entity id does not reload the integration. Read once at
+    # setup, the old id found nothing afterwards and the dial stopped following.
+    await _plays(hass, "idle", None)
+    entry = await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    registry = er.async_get(hass)
+    switch, place = SWITCH, PLACE
+    if renamed == "selector":
+        old = registry.async_get_entity_id("select", DOMAIN, f"{entry.entry_id}_{SPEAKER}_station")
+        assert old is not None
+        registry.async_update_entity(old, new_entity_id="select.kitchen_station")
+    else:
+        # The device's own entity: Home Assistant moves its state to the new id.
+        old = SWITCH if renamed == "switch" else PLACE
+        new = f"{old.split('.')[0]}.renamed_{renamed}"
+        state = hass.states.get(old)
+        assert state is not None
+        registry.async_update_entity(old, new_entity_id=new)
+        hass.states.async_remove(old)
+        hass.states.async_set(new, state.state)
+        switch, place = (new, PLACE) if renamed == "switch" else (SWITCH, new)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static Weird")
+    assert _state(hass, switch) == "on"
+    assert _state(hass, place) == "4.0"
 
 
 @pytest.mark.parametrize("how", ["button_cleared", "speaker_removed", "unloaded"])
