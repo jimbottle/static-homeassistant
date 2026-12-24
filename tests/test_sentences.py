@@ -83,6 +83,11 @@ def _match(pack: hassil.Intents, said: str) -> tuple[str, dict[str, Any]] | None
         ("Play static radio station Sheila.", "StaticTune", {"station": "SHEILA B"}),
         ("play static station news", "StaticTune", {"station": "News"}),
         ("What's on Static Sheila?", "StaticWhatsOn", {"station": "SHEILA B"}),
+        # Heard at the speaker, 2026-12-24: the name split in two, once with a
+        # "you" after it.
+        ("Play static, she will dee.", "StaticTune", {"station": "SHEILA B"}),
+        ("Turn on static, she will be you.", "StaticTune", {"station": "SHEILA B"}),
+        ("tune static to she will be", "StaticTune", {"station": "SHEILA B"}),
         # Every station, named. The first was heard at the speaker, 2026-12-02.
         ("What station options are there for static?", "StaticStations", {}),
         ("What stations are on Static?", "StaticStations", {}),

@@ -127,7 +127,9 @@ lists:
         out: "Unite"
       - in: "make"
         out: "Make"
-      - in: "(sheila b|sheila bee|sheila be|shiela b|sheila d|shieldy|sheila|shiela)"
+      # "she will …": the recognizer split the name in two at the speaker
+      # (2026-12-24), and once added a "you" after it.
+      - in: "(sheila b|sheila bee|sheila be|shiela b|sheila d|shieldy|sheila|shiela|she will b|she will bee|she will be|she will be you|she will d|she will dee)"
         out: "SHEILA B"
       - in: "sleep"
         out: "Sleep"
