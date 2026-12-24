@@ -445,9 +445,12 @@ async def _one_try(
             if not data:
                 break
             reading = asyncio.ensure_future(decoder.read())
+            # The part sample left from the last read comes before the stretch
+            # the silence stood in for, so it is joined first and dropped with it.
+            data = tail + data
             dropped = min(skip, len(data))
             skip -= dropped
-            data = tail + data[dropped:]
+            data = data[dropped:]
             whole = len(data) - len(data) % FRAME_BYTES
             data, tail = data[:whole][: slot.left], data[whole:]
             if data:

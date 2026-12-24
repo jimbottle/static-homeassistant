@@ -203,7 +203,8 @@ A stream can still fall behind the clock: a speaker stops reading for a few seco
 host sends an episode slower than it plays. Where that episode ends, the stream comes back
 to live. It leaves out the silence between episodes first, then as much of the shows that
 follow as it has to. It never cuts a bulletin to catch up: a bulletin is played from its
-start, late, and the rest is made up after it.
+start, late, and the rest is made up after it. Within an episode a stream that has fallen
+behind stays behind until the episode ends: nothing in it is skipped to catch up.
 
 The measurements are in [docs/measurements.md](docs/measurements.md).
 

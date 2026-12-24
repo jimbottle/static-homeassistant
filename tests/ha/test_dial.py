@@ -355,6 +355,55 @@ async def test_a_volume_somebody_set_is_kept_and_is_not_a_click(
     assert len(played) == 1
 
 
+@pytest.mark.parametrize("aimed_at", [OWN, SPEAKER])
+async def test_a_volume_set_by_voice_is_kept_and_is_not_a_click(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    aimed_at: str,
+) -> None:
+    """ "Set the volume to 50 percent", said to the device just after a double press.
+
+    Home Assistant's voice satellite asks under a bare Context(), with no user
+    in it, so the change cannot be told from clicks by its context alone.
+    """
+    asked: list[tuple[str, float]] = []
+
+    async def volume_set(call: ServiceCall) -> None:
+        asked.append((call.data["entity_id"], call.data["volume_level"]))
+        # The device reports the new volume: under the call's context when its
+        # own player was asked, under none when another player passed it on.
+        context = call.context if call.data["entity_id"] == OWN else None
+        hass.states.async_set(
+            OWN, "idle", {"volume_level": call.data["volume_level"]}, context=context
+        )
+
+    hass.services.async_register("media_player", "volume_set", volume_set)
+    await _set_up(hass, aioclient_mock, schedule_text)
+    await _press(hass, freezer, "double_press")
+
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": aimed_at, "volume_level": 0.50},
+        blocking=True,
+        context=Context(),
+    )
+    await hass.async_block_till_done()
+    await _rest(hass, freezer, REST_S)
+    assert asked == [(aimed_at, 0.50)]  # nothing put back
+    assert played == []
+
+    # It is the volume kept from then on: a click is put back to it.
+    await _rest(hass, freezer, 5)
+    await _turn(hass, 0.55)
+    await _rest(hass, freezer, REST_S)
+    assert asked[-1] == (SPEAKER, 0.50)
+    assert len(played) == 1
+
+
 async def test_a_press_remembered_across_a_restart_does_not_arm_the_dial_and_a_new_one_does(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -941,6 +990,78 @@ async def test_custom_firmware_is_followed_after_an_entity_is_renamed(
     assert _state(hass, place) == "4.0"
 
 
+@pytest.mark.parametrize("how", ["button_cleared", "speaker_removed", "unloaded"])
+async def test_custom_firmware_gets_its_volume_dial_back_when_the_dial_is_no_longer_watched(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+    how: str,
+) -> None:
+    # Left on with nothing watching, a turn of the device's dial fires a click
+    # nobody reads and no longer moves the volume, until the device reboots.
+    await _plays(hass, "idle", None)
+    entry = await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static Weird")
+    assert _state(hass, SWITCH) == "on"
+
+    if how == "unloaded":
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    else:
+        # The Configure screen saved with the dial's button, or its speaker, taken off.
+        speakers = [] if how == "speaker_removed" else [SPEAKER]
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_SPEAKERS: speakers, CONF_DIALS: {}}
+        )
+        assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _state(hass, SWITCH) == "off"
+
+
+async def test_custom_firmware_switch_stays_on_through_a_reload_while_static_plays(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    played: list[ServiceCall],
+) -> None:
+    """With a device that answers after the call returns, as an ESPHome one does."""
+    waiting: list[tuple[str, str, Context]] = []
+
+    async def turn(call: ServiceCall) -> None:
+        waiting.append((call.data["entity_id"], call.service, call.context))
+
+    async def device_answers() -> None:
+        while waiting:
+            entity_id, service, context = waiting.pop(0)
+            hass.states.async_set(
+                entity_id, "on" if service == "turn_on" else "off", context=context
+            )
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    for name in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", name, turn)
+    async_mock_service(hass, "number", "set_value")
+    await _plays(hass, "idle", None)
+    entry = await _set_up(hass, aioclient_mock, schedule_text, firmware=True)
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Weird"}, blocking=True
+    )
+    await _plays(hass, "playing", "Static Weird")
+    await device_answers()
+    assert _state(hass, SWITCH) == "on"
+
+    # The new Dial reads the switch still on; the old one's "off" comes after.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await device_answers()
+    assert _state(hass, SWITCH) == "on"
+
+
 async def test_custom_firmware_switch_is_on_while_static_plays_when_the_device_answers_late(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -1156,6 +1277,30 @@ async def test_clicks_after_the_integration_is_unloaded_do_nothing(
     assert said == []
     assert len(played) == 1
     assert put_back == []
+
+
+async def test_one_click_after_a_reload_is_one_name_and_one_load(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+) -> None:
+    # A dial left watching after its integration reloads would answer each
+    # click a second time.
+    entry = await _set_up(hass, aioclient_mock, schedule_text, voice=True, firmware=True)
+    said = async_mock_service(hass, "assist_satellite", "announce")
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await _press(hass, freezer, "dial_clockwise")
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert len(said) == 1
+    assert len(played) == 2
 
 
 async def test_a_speaker_given_no_button_keeps_its_volume_dial(

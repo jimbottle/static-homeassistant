@@ -403,6 +403,31 @@ async def test_a_tagged_file_from_the_top_is_not_asked_for_its_frames(
     assert ranges == ["bytes=0-32767", None]
 
 
+async def test_each_of_the_relays_requests_asks_audio_url_itself_and_follows_its_redirect(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """ffmpeg seeks with a request per stretch: every one is counted by the show's own host."""
+    counted = "https://count.example/r/shows.example/one.m4a"
+    aioclient_mock.get(
+        "https://93.184.216.35/r/shows.example/one.m4a", status=302, headers={"Location": M4A_URL}
+    )
+    serve(aioclient_mock, M4A_AT, M4A)
+    client, path, _ = await _relay(hass, hass_client_no_auth, 600_000, url=counted)
+    before = len(aioclient_mock.mock_calls)
+
+    for first, last in ((1000, 1999), (60_000, 60_999)):
+        answer = await client.get(path, headers={"Range": f"bytes={first}-{last}"})
+        assert answer.status == 206
+        assert await answer.read() == M4A[first : last + 1]
+    calls = aioclient_mock.mock_calls[before:]
+    assert [call[3]["Host"] for call in calls] == ["count.example", "shows.example"] * 2
+    assert [call[3]["Range"] for call in calls] == ["bytes=1000-1999"] * 2 + [
+        "bytes=60000-60999"
+    ] * 2
+
+
 async def test_a_redirect_into_the_house_is_refused_by_the_relay_too(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
