@@ -1117,6 +1117,30 @@ async def test_clicks_after_the_integration_is_unloaded_do_nothing(
     assert put_back == []
 
 
+async def test_one_click_after_a_reload_is_one_name_and_one_load(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+    played: list[ServiceCall],
+    device: None,
+) -> None:
+    # A dial left watching after its integration reloads would answer each
+    # click a second time.
+    entry = await _set_up(hass, aioclient_mock, schedule_text, voice=True, firmware=True)
+    said = async_mock_service(hass, "assist_satellite", "announce")
+    await hass.services.async_call(
+        DOMAIN, "tune", {"entity_id": SPEAKER, "station": "Work"}, blocking=True
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await _press(hass, freezer, "dial_clockwise")
+    await _rest(hass, freezer, TUNE_REST_S + 1)
+    assert len(said) == 1
+    assert len(played) == 2
+
+
 async def test_a_speaker_given_no_button_keeps_its_volume_dial(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
