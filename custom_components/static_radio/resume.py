@@ -140,7 +140,7 @@ class OnAir:
         self._handing = False  # being handed a station right now, by anyone
         self._pending: CALLBACK_TYPE | None = None  # the resume, once it has settled
         self._looking: CALLBACK_TYPE | None = None  # the look when the grace ends
-        self._held: object | None = None  # the connection it was reading when it paused
+        self._held: object | None = None  # the connection it was reading when paused on Static
         self._played_on: CALLBACK_TYPE | None = None  # the look after it plays again
         self.on = False
         # Timers that a stopping Home Assistant may drop: nothing is resumed then.
@@ -266,7 +266,7 @@ class OnAir:
     def _paused_or_played_on(self, old: State | None, new: State) -> None:
         """Note the connection a speaker paused on, and look at it once it plays again."""
         if new.state == STATE_PAUSED:
-            if self._held is None:  # the look after it plays decides whether it was Static
+            if self.on and self._held is None:
                 self._held = open_listen(self._hass, self._speaker)
         elif new.state in _PLAYING:
             paused_before = old is not None and old.state == STATE_PAUSED
@@ -306,14 +306,23 @@ class OnAir:
 
     @callback
     def _look_after_pause(self, _now: object) -> None:
-        """Played on after a pause: still on the connection it paused on, it is behind live."""
+        """Played on after a pause: still on the connection it paused on, it is behind live.
+
+        Reading that connection, it is playing Static, whatever it shows. A
+        speaker that shows no title (an ESPHome speaker played directly shows
+        none) is not counted as playing Static again when it plays on (see
+        _judge), so `on` cannot be asked here; a title of something else can.
+        """
         self._played_on = None
         state = self._hass.states.get(self._speaker)
         if state is not None and state.state == STATE_PAUSED:
             return  # paused again already: its next play is looked at instead
         held, self._held = self._held, None
-        if held is None or state is None or state.state not in _PLAYING or not self.on:
-            return  # gone, stopped, or something else put on
+        if held is None or state is None or state.state not in _PLAYING:
+            return  # gone or stopped
+        title = state.attributes.get("media_title")
+        if title and not _ours(self._hass, title):
+            return  # something else put on
         if open_listen(self._hass, self._speaker) is not held:
             return  # the pause ended it, or the speaker connected again: live by itself
         if self._retune is None:

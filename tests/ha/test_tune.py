@@ -1058,6 +1058,9 @@ def listening() -> Iterator[list[object]]:
         yield reading
 
 
+# An ESPHome speaker played directly shows no title: seen on the reference
+# speaker, 2026-12-27, where the first version of this look let it play on behind.
+@pytest.mark.parametrize("title", ["Static News", None])
 async def test_a_speaker_that_plays_on_from_a_pause_is_tuned_back_to_live(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -1065,15 +1068,17 @@ async def test_a_speaker_that_plays_on_from_a_pause_is_tuned_back_to_live(
     played: list[ServiceCall],
     freezer: FrozenDateTimeFactory,
     listening: list[object],
+    title: str | None,
 ) -> None:
     # It held its connection through the pause, so it plays on from what it
     # had, behind live by the length of the pause. Static's own players drop
     # what is late; a stream from here cannot see what was played, so it tunes.
     entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "playing", title)
     listening.append(object())
-    await _speaker(hass, "paused")
+    await _speaker(hass, "paused", title)
     await _later(hass, freezer, 10)
-    await _speaker(hass, "playing")
+    await _speaker(hass, "playing", title)
     assert len(played) == 1  # not at once: a player that connects again needs a moment
     await _later(hass, freezer, 3)
 
@@ -1158,6 +1163,28 @@ async def test_a_speaker_paused_again_before_the_look_is_looked_at_when_it_plays
     await _later(hass, freezer, 3)
 
     assert len(played) == 2
+
+
+async def test_a_speaker_with_no_title_paused_on_something_else_is_not_tuned_to_static(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+) -> None:
+    # Stopped, then given something else that shows no title: it was not on
+    # Static when it paused, whatever connection is still about.
+    await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "idle", None)
+    await _speaker(hass, "playing", None)
+    listening.append(object())
+    await _speaker(hass, "paused", None)
+    await _later(hass, freezer, 10)
+    await _speaker(hass, "playing", None)
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 1
 
 
 async def test_a_speaker_paused_on_something_else_is_not_tuned_to_static(
