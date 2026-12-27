@@ -163,10 +163,11 @@ It follows the ground rules in Static's [developer guide](https://staticradio.ap
 - A speaker is given at most a minute more than it has had time to play. A player keeps a
   few seconds in hand to play smoothly; nothing is fetched to be kept.
 - It stays live. There is no seeking or skipping, and every connection starts at the live
-  moment, so stopping and playing again lands on live. Through Music Assistant a pause is
-  a stop, so the same holds for a pause; a speaker that holds the stream open through a
-  pause of under 20 seconds comes back behind live by up to the length of the pause.
-  Bulletins play where they fall, for at most 30 seconds.
+  moment, so stopping and playing again lands on live. So does a pause: through Music
+  Assistant a pause is a stop, and a speaker that holds the stream open through a pause
+  and plays on from where it was is tuned again to the live moment two seconds later, as
+  Static's own players drop what has fallen behind. Bulletins play where they fall, for
+  at most 30 seconds.
 - An episode that fails is tried again twice, then left until the next one starts on time.
   A try that played a minute or more before the host stopped does not count, because some
   hosts cut a long download every few minutes.

@@ -150,7 +150,8 @@ class StationSelect(CoordinatorEntity[StaticCoordinator], SelectEntity, RestoreE
         self._attr_current_option = station.display_name if station is not None else None
 
     async def _tune_again(self) -> None:
-        """Back on the station it was on, quietly, after the speaker dropped off."""
+        """Back on the station it was on, quietly: after the speaker dropped off, or
+        played on from a pause behind the live moment."""
         station = self.station
         if station is None:
             # Said, not passed over: the speaker's watch would go on taking a

@@ -24,7 +24,9 @@ What this file is careful about:
   before it plays opens and drops a connection in well under that time, and
   that must not count as a listen at the show's host.
 - A reader that stops reading is dropped, so a paused speaker has to
-  reconnect, and reconnecting lands on live.
+  reconnect, and reconnecting lands on live. One that holds its connection
+  through a short pause and plays on from it is tuned again (resume.py),
+  which open_listen lets it tell.
 - The "icy-name" header carries the station's name. Music Assistant reads it
   as the sign of a radio station, which is what stops it offering to seek.
 - Every open stream ends when Home Assistant stops. Left to run, each would
@@ -234,6 +236,11 @@ class StationStreamView(HomeAssistantView):
         """Whether any speaker is being served right now."""
         return bool(self._open)
 
+    def listen_of(self, speaker: str) -> asyncio.Task[object] | None:
+        """The connection a speaker is listening on, while it is open."""
+        task = self._serving.get(speaker)
+        return task if task is not None and not task.done() else None
+
     @callback
     def end_if_unloaded(self, _now: object = None) -> None:
         """End every open stream if the integration is still not loaded.
@@ -390,6 +397,18 @@ async def async_setup_stream(hass: HomeAssistant) -> None:
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, view.end_all)
     hass.http.register_view(view)
     hass.http.register_view(EpisodeRelayView(hass, str(integration.version)))
+
+
+@callback
+def open_listen(hass: HomeAssistant, speaker: str) -> object | None:
+    """The connection a speaker is listening on now, to tell later whether it is the same.
+
+    None when it has none. A new connection that stays ends the one before,
+    so a different answer later means the speaker connected again, and a new
+    connection starts at the live moment.
+    """
+    view: StationStreamView | None = hass.data.get(_VIEW_KEY)
+    return view.listen_of(speaker) if view is not None else None
 
 
 @callback

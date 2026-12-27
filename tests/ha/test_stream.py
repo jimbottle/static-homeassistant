@@ -250,6 +250,33 @@ async def test_a_new_connection_for_a_speaker_ends_the_one_before(
     second.close()
 
 
+async def test_the_connection_a_speaker_listens_on_is_known_while_it_is_open(
+    hass: HomeAssistant, tuned: Tuned
+) -> None:
+    # resume.py tells a speaker that played on from a pause by its connection.
+    client, entry, _ = tuned
+    path = stream_path(hass, entry, SPEAKER, STATION, say=False)
+    assert stream.open_listen(hass, SPEAKER) is None
+    first = await client.get(path)
+    assert (await first.content.readexactly(4)) == b"fLaC"
+    await asyncio.sleep(stream.SETTLE_S + 0.5)
+    held = stream.open_listen(hass, SPEAKER)
+    assert held is not None
+
+    second = await client.get(path)
+    assert (await second.content.readexactly(4)) == b"fLaC"
+    await asyncio.sleep(stream.SETTLE_S + 0.5)
+    now = stream.open_listen(hass, SPEAKER)
+    assert now is not None
+    assert now is not held
+
+    first.close()
+    second.close()
+    async with asyncio.timeout(5):
+        while stream.open_listen(hass, SPEAKER) is not None:
+            await asyncio.sleep(0.05)
+
+
 async def _still_arriving(response: ClientResponse, seconds: float) -> bool:
     """Whether a stream goes on being sent for this long, and is not ended."""
     try:
