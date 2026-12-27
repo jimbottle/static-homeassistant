@@ -61,15 +61,16 @@ A station in the media browser, with what is on and its Episode and Support link
 <img src="docs/images/media-browser-station.png" width="640"
   alt="The Weird station in the media browser: the show's cover art, the episode, a Play button, the episode page and the Support link">
 
-A speaker's station selector, with the stations in the order of Static's dial. It reads
-"unknown" until the speaker is first tuned:
+A speaker's station selector, with the stations in the order the Static app shows them.
+It reads "unknown" until the speaker is first tuned:
 
 <img src="docs/images/station-selector.png" width="380"
   alt="A speaker's station selector open, listing News, Work, Learn, Weird, Nature, SHEILA B, Make, Sleep and Unite">
 
 ## Install
 
-There is no release yet. Until there is, install it by hand:
+It needs Home Assistant 2026.12.2 or later. There is no release yet. Until there is,
+install it by hand:
 
 1. Copy `custom_components/static_radio/` from this repo into the `custom_components/`
    folder of your Home Assistant configuration, then restart Home Assistant.
@@ -82,12 +83,16 @@ There is no release yet. Until there is, install it by hand:
    1300 ms, was measured on a Voice Preview Edition through Music Assistant.
 5. Optionally, the last screen gives a speaker its "Button press" entity, so that its
    volume dial tunes for a few seconds after a double press.
+6. To play, pick a station in the speaker's station selector or in the media browser, or
+   ask for it by voice (see [Voice](#voice)).
 
 [docs/setup.md](docs/setup.md) lists every setup step with how to tell it worked and
 whether it has been verified by hand.
 
 Each speaker chosen gets a station selector, which you can put on a dashboard. Once a
-release is out, it installs through HACS as a custom repository instead.
+release is out, it installs through HACS as a custom repository instead of step 1: HACS →
+⋮ → Custom repositories → `https://github.com/jimbottle/static-homeassistant`, type
+Integration, then download **Static Radio (unofficial)** and restart Home Assistant.
 
 Home Assistant has to have an address on your home network (Settings → System → Network),
 because the speaker fetches its stream from Home Assistant.
@@ -157,23 +162,28 @@ It follows the ground rules in Static's [developer guide](https://staticradio.ap
   your own Home Assistant, as you listen. Nothing is written to disk, cached or re-hosted.
 - A speaker is given at most a minute more than it has had time to play. A player keeps a
   few seconds in hand to play smoothly; nothing is fetched to be kept.
-- It stays live. There is no seeking or skipping: pausing or stopping and then playing
-  again lands on the live moment. Bulletins play where they fall, for at most 30 seconds.
+- It stays live. There is no seeking or skipping, and every connection starts at the live
+  moment, so stopping and playing again lands on live. Through Music Assistant a pause is
+  a stop, so the same holds for a pause; a speaker that holds the stream open through a
+  pause of under 20 seconds comes back behind live by up to the length of the pause.
+  Bulletins play where they fall, for at most 30 seconds.
 - An episode that fails is tried again twice, then left until the next one starts on time.
   A try that played a minute or more before the host stopped does not count, because some
   hosts cut a long download every few minutes.
 - From Static itself it asks for the schedule (`schedule-wear.json`), the listener counts
-  (`/api/counts`, and only once you switch a listeners sensor on) and the bulletin audio and
-  cover art the schedule lists. The other addresses Static's own players use are not
-  public, and it calls none of them, so a speaker tuned through Home Assistant does not add
-  to Static's listener counts.
+  (`/api/counts`, and only once you switch a listeners sensor on) and the bulletin audio the
+  schedule lists. Cover art is shown by the address the schedule gives, so the browser
+  showing a dashboard or the media browser loads it from Static. The other addresses
+  Static's own players use are not part of the interface Static's guide publishes, and it
+  calls none of them, so a speaker tuned through Home Assistant does not add to Static's
+  listener counts.
 - It asks Static for the schedule at most every 15 minutes and for listener counts at most
   once a minute, and a show's own feed at most once a day. Before it has a first schedule,
   a request that never reached Static, because the network was not up yet, is tried again
   after a minute.
-- Every request names the integration and its version in its User-Agent
-  (`HomeAssistant-Static/<version>`), and the schedule is asked for with `If-None-Match`,
-  so an unchanged file costs a 304.
+- Every request Home Assistant makes for it names the integration and its version in its
+  User-Agent (`HomeAssistant-Static/<version>`), and the schedule is asked for with
+  `If-None-Match`, so an unchanged file costs a 304.
 - Each show's Support link, when it has one, is shown beside the episode's link on the
   station sensors, the example card and the media browser. Asked what is on, the voice
   reply says the show has one; "what's the Static support link" reads it out or sends it
@@ -207,7 +217,8 @@ out what is late and is live again, as Static's own
 an episode it drops the late part. Where an episode ends it leaves out the silence between
 episodes first, then as much of the shows that follow as it has to. A host slower than
 playback is heard as silence. It never cuts a bulletin to catch up: a bulletin is played
-from its start, late, and the time is made up after it.
+from its start, late, and the time is made up after it. Only a slow host can still cost a
+bulletin its first moments, as it can any episode.
 
 The measurements are in [docs/measurements.md](docs/measurements.md).
 

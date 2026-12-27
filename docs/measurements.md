@@ -60,9 +60,9 @@ Read from the copy saved in `tests/fixtures/`.
 
 ## The firmware build behind 26.9.0. Checked 2026-11-11
 
-The dial needs an ESPHome overlay on the stock firmware. To rebuild what the
-device runs, the overlay has to be compiled with the same ESPHome release and
-the same component source.
+The optional dial firmware is an ESPHome overlay on the stock firmware. To
+rebuild what the device ran, the overlay has to be compiled with the same
+ESPHome release and the same component source.
 
 | Fact | Value | Source |
 | --- | --- | --- |
@@ -75,7 +75,9 @@ the same component source.
 
 So: compile the overlay with ESPHome 2026.6.0 and pin `voice_kit` to the tag's
 commit. As of this check `dev` has not changed the component since, but an
-unpinned build stops matching the day it does.
+unpinned build stops matching the day it does. This was the overlay's base in
+November; it now builds on 26.11.0 with ESPHome 2026.11.0b4, pinned the same
+way ([dial-firmware.md](dial-firmware.md)).
 
 ## The click-track rig: self-check, 2026-11-11
 

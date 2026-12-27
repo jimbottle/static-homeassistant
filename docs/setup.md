@@ -8,8 +8,9 @@ recorded as "tests only". Update the last column whenever a step is tried.
 Reference install, when these steps were tried in November 2026: Home
 Assistant Core 2026.7.2, Music Assistant 2.10.8, one Home Assistant Voice
 Preview Edition on stock firmware 26.9.0, played through its Music Assistant
-player. Since December it runs Core 2026.12.2 and Music Assistant 2.10.16; a
-row tried again since then says so.
+player. Since December it runs Core 2026.12.2 and Music Assistant 2.10.16, and
+the speaker runs the dial overlay on the 26.11.0 beta (stock 26.9.0 only for
+the checks of 2026-12-22); a row tried again since then says so.
 
 ## Install
 
@@ -44,7 +45,7 @@ Settings → Devices & services → Static Radio (unofficial) → **Configure**.
 |---|---|---|---|
 | 11 | Enable a station's listeners sensor. | It shows Static's live count and updates no more than once a minute. | Tests only |
 | 12 | Add `examples/now-playing-card.yaml` to a dashboard. | Every station is listed with its Episode link, and a Support link when the show has one. | Tests only |
-| 13 | Open Media → Static Radio in the media browser. | Each station is listed and plays on a chosen speaker. | Not recorded since 2026-11-14; try again before a release |
+| 13 | Open Media → Static Radio (unofficial) in the media browser. | Each station is listed and plays on a chosen speaker. | Not recorded since 2026-11-14; try again before a release |
 
 ## The full dial experience (optional custom firmware)
 
