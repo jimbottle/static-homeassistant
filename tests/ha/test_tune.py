@@ -1044,6 +1044,141 @@ async def test_a_speaker_played_again_from_its_media_card_is_on_static_again(
     assert len(played) == 2
 
 
+# -- a speaker that pauses ------------------------------------------------------------
+
+
+@pytest.fixture
+def listening() -> Iterator[list[object]]:
+    """The connection the stand-in speaker reads, as resume.py sees it: empty for none."""
+    reading: list[object] = []
+    with patch(
+        "custom_components.static_radio.resume.open_listen",
+        lambda _hass, _speaker: reading[-1] if reading else None,
+    ):
+        yield reading
+
+
+async def test_a_speaker_that_plays_on_from_a_pause_is_tuned_back_to_live(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+) -> None:
+    # It held its connection through the pause, so it plays on from what it
+    # had, behind live by the length of the pause. Static's own players drop
+    # what is late; a stream from here cannot see what was played, so it tunes.
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    listening.append(object())
+    await _speaker(hass, "paused")
+    await _later(hass, freezer, 10)
+    await _speaker(hass, "playing")
+    assert len(played) == 1  # not at once: a player that connects again needs a moment
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 2
+    assert played[1].data["media_content_id"].endswith("/news_01.flac?quiet=1")
+    assert _playing_static(hass, entry)
+    await _later(hass, freezer, 60)
+    assert len(played) == 2  # once
+
+
+@pytest.mark.parametrize("then", ["gone", "connected again"])
+async def test_a_speaker_whose_pause_ended_its_connection_is_live_by_itself(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+    then: str,
+) -> None:
+    # Music Assistant's pause is a stop and its play opens the address again,
+    # and a reader that takes nothing for 20 s is dropped. A new connection
+    # starts at the live moment.
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    listening.append(object())
+    await _speaker(hass, "paused")
+    listening.clear()
+    await _later(hass, freezer, 30)
+    if then == "connected again":
+        listening.append(object())
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 1
+    assert _playing_static(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("state", "title"),
+    [("idle", None), ("off", None), ("playing", "Jazz FM"), ("unavailable", None)],
+)
+async def test_a_paused_speaker_stopped_or_given_something_else_is_left_alone(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+    state: str,
+    title: str | None,
+) -> None:
+    await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    listening.append(object())
+    await _speaker(hass, "paused")
+    await _later(hass, freezer, 10)
+    await _speaker(hass, state, title)
+    await _later(hass, freezer, 3)
+    await _speaker(hass, "playing")  # started again by hand: a new start, live by itself
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 1
+
+
+async def test_a_speaker_paused_again_before_the_look_is_looked_at_when_it_plays(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+) -> None:
+    await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    listening.append(object())
+    await _speaker(hass, "paused")
+    await _later(hass, freezer, 5)
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 1)
+    await _speaker(hass, "paused")
+    await _later(hass, freezer, 5)
+    assert len(played) == 1
+    await _speaker(hass, "playing")
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 2
+
+
+async def test_a_speaker_paused_on_something_else_is_not_tuned_to_static(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+) -> None:
+    await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "playing", "Jazz FM")
+    listening.append(object())  # a stream it never let go of
+    await _speaker(hass, "paused", "Jazz FM")
+    await _later(hass, freezer, 10)
+    await _speaker(hass, "playing", "Jazz FM")
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 1
+
+
 async def test_a_speaker_that_keeps_dropping_off_after_a_resume_is_left_off(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

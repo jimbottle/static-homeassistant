@@ -1,4 +1,4 @@
-"""Whether each speaker is playing Static, and putting it back after it drops off.
+"""Whether each speaker is playing Static, and putting it back on live after a drop or pause.
 
 A speaker can drop off the network mid-stream, restart itself and come back
 silent. A radio that was on should be on again, so this file watches each
@@ -27,6 +27,18 @@ It only does so when all of these hold:
 The resume is a fresh tune, so it lands on the live moment like any other.
 It opens without the spoken name: nobody asked for a change of station.
 
+A speaker can also be paused and played again without letting go of its
+stream. It then plays on from what it held, behind the live moment by the
+length of the pause. Static's own players compare what they play with the
+clock and drop what is late, so a player that was paused comes back on live.
+A stream from here cannot see what the speaker has played, only what it was
+sent, so such a speaker is tuned again, without the spoken name, PAUSE_LOOK_S
+after it plays on. That is only when it plays on from the connection it was
+reading when it paused. A pause that ended the connection needs nothing:
+Music Assistant's pause is a stop, and its play opens the address again; a
+reader that takes nothing for 20 s is dropped (stream.py). Either way the
+speaker's next connection starts at the live moment by itself.
+
 What is known about a speaker lives in hass.data, one OnAir per speaker, so
 it outlives a reload of the integration (saving the Configure screen, or
 enabling one of its entities), as the speaker's stream does. It does not outlive a
@@ -41,7 +53,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Collection
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_PAUSED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -55,7 +67,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .const import DOMAIN
-from .stream import UNLOADED_FOR_S, icy_name
+from .stream import UNLOADED_FOR_S, icy_name, open_listen
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +76,10 @@ SETTLE_S = 5  # how long a speaker has to have been back before it is asked
 GRACE_S = 20  # after a tune, how long "not playing yet" is not taken for "stopped"
 SHORT_LISTEN_S = 60  # a resumed listen that ends sooner than this is a short one
 SHORT_RESUMES_MAX = 3  # short resumes in a row after which a speaker is left off
+# After a paused speaker plays again, how long before its connection is looked
+# at: time for a player that opens its address again to have a new one take over
+# (stream.py's SETTLE_S, 0.3 s, once the first bytes arrive).
+PAUSE_LOOK_S = 2
 
 ON_AIR_KEY = f"{DOMAIN}.on_air"  # speaker entity id -> its OnAir
 STREAM_NAMES_KEY = f"{DOMAIN}.stream_names"  # every name a station's stream has had
@@ -124,10 +140,13 @@ class OnAir:
         self._handing = False  # being handed a station right now, by anyone
         self._pending: CALLBACK_TYPE | None = None  # the resume, once it has settled
         self._looking: CALLBACK_TYPE | None = None  # the look when the grace ends
+        self._held: object | None = None  # the connection it was reading when it paused
+        self._played_on: CALLBACK_TYPE | None = None  # the look after it plays again
         self.on = False
         # Timers that a stopping Home Assistant may drop: nothing is resumed then.
         self._look_job = HassJob(self._look, cancel_on_shutdown=True)
         self._resume_job = HassJob(self._resume, cancel_on_shutdown=True)
+        self._played_on_job = HassJob(self._look_after_pause, cancel_on_shutdown=True)
         self._unwatch = async_track_state_change_event(hass, [speaker], self._speaker_changed)
 
     def attach(self, retune: Callable[[], Awaitable[None]], changed: Callable[[], None]) -> None:
@@ -150,6 +169,7 @@ class OnAir:
         would hand the speaker over a second time.
         """
         self._cancel()
+        self._forget_pause()
         self._handing = True
         self._tuned_at = time.monotonic()
         self._cancel_look()
@@ -170,6 +190,7 @@ class OnAir:
         now = time.monotonic()
         self._handing = False
         self._cancel()  # it has its station: a resume still waiting has nothing to do
+        self._forget_pause()
         self._tuned_at = now
         self._gone_at = None
         if self._resuming:
@@ -186,6 +207,7 @@ class OnAir:
         self._unwatch()
         self._cancel()
         self._cancel_look()
+        self._forget_pause()
 
     def _set(self, on: bool) -> None:
         if on != self.on:
@@ -202,6 +224,12 @@ class OnAir:
         if self._looking is not None:
             self._looking()
             self._looking = None
+
+    def _forget_pause(self) -> None:
+        self._held = None
+        if self._played_on is not None:
+            self._played_on()
+            self._played_on = None
 
     def _judge(self, state: State) -> None:
         """What a speaker that is here, and not just tuned, is doing now."""
@@ -221,6 +249,7 @@ class OnAir:
         now = time.monotonic()
         if new is None or new.state in _GONE:
             self._cancel()
+            self._forget_pause()
             if self.on and self._gone_at is None:
                 self._gone_at = now
                 short = self._resumed_at is not None and now - self._resumed_at < SHORT_LISTEN_S
@@ -231,7 +260,20 @@ class OnAir:
             return
         if now - self._tuned_at <= GRACE_S:
             return  # still starting
+        self._paused_or_played_on(event.data["old_state"], new)
         self._judge(new)
+
+    def _paused_or_played_on(self, old: State | None, new: State) -> None:
+        """Note the connection a speaker paused on, and look at it once it plays again."""
+        if new.state == STATE_PAUSED:
+            if self._held is None:  # the look after it plays decides whether it was Static
+                self._held = open_listen(self._hass, self._speaker)
+        elif new.state in _PLAYING:
+            paused_before = old is not None and old.state == STATE_PAUSED
+            if self._held is not None and paused_before and self._played_on is None:
+                self._played_on = async_call_later(self._hass, PAUSE_LOOK_S, self._played_on_job)
+        else:
+            self._forget_pause()  # stopped, or switched off: its next start is a new connection
 
     def _back(self, now: float) -> None:
         """Here again after going while it played Static: set the resume, or leave it off."""
@@ -261,6 +303,32 @@ class OnAir:
         state = self._hass.states.get(self._speaker)
         if state is not None and state.state not in _GONE:
             self._judge(state)
+
+    @callback
+    def _look_after_pause(self, _now: object) -> None:
+        """Played on after a pause: still on the connection it paused on, it is behind live."""
+        self._played_on = None
+        state = self._hass.states.get(self._speaker)
+        if state is not None and state.state == STATE_PAUSED:
+            return  # paused again already: its next play is looked at instead
+        held, self._held = self._held, None
+        if held is None or state is None or state.state not in _PLAYING or not self.on:
+            return  # gone, stopped, or something else put on
+        if open_listen(self._hass, self._speaker) is not held:
+            return  # the pause ended it, or the speaker connected again: live by itself
+        if self._retune is None:
+            return  # its selector is being reloaded
+        self._hass.async_create_task(
+            self._back_to_live(), f"static_radio back to live {self._speaker}"
+        )
+
+    async def _back_to_live(self) -> None:
+        if self._retune is None:
+            return
+        try:
+            await self._retune()
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not bring %s back to the live moment: %s", self._speaker, err)
 
     @callback
     def _resume(self, _now: object) -> None:
