@@ -1142,6 +1142,39 @@ async def test_a_paused_speaker_stopped_or_given_something_else_is_left_alone(
     assert len(played) == 1
 
 
+async def test_a_speaker_with_no_title_that_connected_again_is_looked_at_next_pause(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text_with_links: str,
+    played: list[ServiceCall],
+    freezer: FrozenDateTimeFactory,
+    listening: list[object],
+) -> None:
+    # A long pause ends the connection and the speaker connects again by
+    # itself: live, so no tune. Showing no title, it must still count as on
+    # Static, or its next short pause would leave it behind live.
+    entry = await _on_the_news(hass, aioclient_mock, schedule_text_with_links, freezer)
+    await _speaker(hass, "playing", None)
+    listening.append(object())
+    await _speaker(hass, "paused", None)
+    listening.clear()
+    await _later(hass, freezer, 40)
+    listening.append(object())
+    await _speaker(hass, "playing", None)
+    await _later(hass, freezer, 3)
+    assert len(played) == 1
+    assert _playing_static(hass, entry)
+
+    await _later(hass, freezer, 60)
+    await _speaker(hass, "paused", None)
+    await _later(hass, freezer, 10)
+    await _speaker(hass, "playing", None)
+    await _later(hass, freezer, 3)
+
+    assert len(played) == 2
+    assert played[1].data["media_content_id"].endswith("/news_01.flac?quiet=1")
+
+
 async def test_a_speaker_paused_again_before_the_look_is_looked_at_when_it_plays(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,

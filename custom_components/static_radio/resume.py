@@ -308,10 +308,11 @@ class OnAir:
     def _look_after_pause(self, _now: object) -> None:
         """Played on after a pause: still on the connection it paused on, it is behind live.
 
-        Reading that connection, it is playing Static, whatever it shows. A
+        Reading a station's stream, it is playing Static, whatever it shows. A
         speaker that shows no title (an ESPHome speaker played directly shows
         none) is not counted as playing Static again when it plays on (see
         _judge), so `on` cannot be asked here; a title of something else can.
+        Its stream says so instead, which also keeps its next pause looked at.
         """
         self._played_on = None
         state = self._hass.states.get(self._speaker)
@@ -323,7 +324,10 @@ class OnAir:
         title = state.attributes.get("media_title")
         if title and not _ours(self._hass, title):
             return  # something else put on
-        if open_listen(self._hass, self._speaker) is not held:
+        reading = open_listen(self._hass, self._speaker)
+        if reading is not None:
+            self._set(True)
+        if reading is not held:
             return  # the pause ended it, or the speaker connected again: live by itself
         if self._retune is None:
             return  # its selector is being reloaded
