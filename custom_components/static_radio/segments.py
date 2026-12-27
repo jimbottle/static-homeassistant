@@ -17,10 +17,11 @@ Two things are added at the start of a listen:
   stream (measured, per speaker). The stream starts that far ahead of now, so
   what is heard is what is on the air when it is heard.
 - An opening. An episode comes from the show's own host, and how long that
-  takes to answer is not ours to know. A player also waits until it holds a
-  few seconds of sound before it makes any (Music Assistant: 3 s). So the
-  stream opens with a stretch the player can start on at once, long enough to
-  pass that mark by itself: the station's name, spoken, and silence. The
+  takes to answer is not ours to know. A player also waits until it holds
+  some sound before it makes any (Music Assistant starts a radio stream once
+  it holds 1 s, 2 s with its dynamic normalization: docs/measurements.md). So
+  the stream opens with a stretch the player can start on at once, long enough
+  to pass that mark by itself: the station's name, spoken, and silence. The
   episode joins where it should be by then. A slow host makes a longer
   silence and never a late stream.
 
@@ -38,7 +39,9 @@ from dataclasses import dataclass
 
 from .schedule import Episode, Schedule, Station, live
 
-# The least the stream opens with before an episode: past the 3 s a player waits for.
+# The least the stream opens with before an episode. Shorter openings, measured
+# on the speaker, brought neither the name nor the programme sooner
+# (FUTURE_IMPROVEMENTS.md).
 OPENING_MS = 3200
 
 
