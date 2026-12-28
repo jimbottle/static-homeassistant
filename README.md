@@ -4,14 +4,13 @@ An unofficial Home Assistant integration for [Static Radio](https://staticradio.
 live radio dial made of podcasts. It is not affiliated with, endorsed by or supported by
 Static, and it is not endorsed by Home Assistant.
 
-**Status: it plays, as a development copy.** A tuned speaker gets its station live, and
-it has been heard doing so on one Home Assistant Voice Preview Edition through Music
-Assistant. There is no release to install yet, and nothing here has been tried on other
-speakers.
+**Status: 0.1.0 is the first release.** A tuned speaker gets its station live, and it has
+been heard doing so on one Home Assistant Voice Preview Edition through Music Assistant.
+Nothing here has been tried on other speakers.
 
 ## What works today
 
-Installed by hand as a development copy, the integration:
+The integration:
 
 - plays a station on a speaker you choose on the Configure screen, starting at the live
   moment every other listener is hearing. A speaker that is a Music Assistant player is
@@ -69,11 +68,15 @@ It reads "unknown" until the speaker is first tuned:
 
 ## Install
 
-It needs Home Assistant 2026.12.2 or later. There is no release yet. Until there is,
-install it by hand:
+It needs Home Assistant 2026.12.2 or later, and installs through
+[HACS](https://hacs.xyz) as a custom repository:
 
-1. Copy `custom_components/static_radio/` from this repo into the `custom_components/`
-   folder of your Home Assistant configuration, then restart Home Assistant.
+1. HACS → ⋮ → Custom repositories → `https://github.com/jimbottle/static-homeassistant`,
+   type Integration. Then download **Static Radio (unofficial)** and restart Home
+   Assistant. Without HACS, unpack the zip from the
+   [latest release](https://github.com/jimbottle/static-homeassistant/releases/latest)
+   into your Home Assistant configuration folder (it holds
+   `custom_components/static_radio/`), then restart.
 2. Settings → Devices & services → Add integration → **Static Radio (unofficial)**. It
    needs no account.
 3. Open the integration's **Configure** screen and choose the speakers that can be tuned
@@ -89,10 +92,7 @@ install it by hand:
 [docs/setup.md](docs/setup.md) lists every setup step with how to tell it worked and
 whether it has been verified by hand.
 
-Each speaker chosen gets a station selector, which you can put on a dashboard. Once a
-release is out, it installs through HACS as a custom repository instead of step 1: HACS →
-⋮ → Custom repositories → `https://github.com/jimbottle/static-homeassistant`, type
-Integration, then download **Static Radio (unofficial)** and restart Home Assistant.
+Each speaker chosen gets a station selector, which you can put on a dashboard.
 
 Home Assistant has to have an address on your home network (Settings → System → Network),
 because the speaker fetches its stream from Home Assistant.
@@ -241,9 +241,9 @@ how to set up and send a change.
 
 ## Releasing
 
-Nothing has been released. Releases will be `vX.Y.Z` tags cut with
-`scripts/release.sh`, with a changelog generated from the commit history and a zip of the
-integration, built by `scripts/dist.sh`, attached to each one.
+Releases are `vX.Y.Z` tags cut with `scripts/release.sh`. Each has a changelog generated
+from the commit history ([CHANGELOG.md](CHANGELOG.md)) and a zip of the integration, built
+by `scripts/dist.sh`, attached to it.
 
 ## Reporting a problem
 
