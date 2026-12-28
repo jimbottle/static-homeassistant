@@ -260,5 +260,6 @@ Static's name, logo, schedule or the shows.
 ## Credit
 
 Static Radio is made by the people at [staticradio.app](https://staticradio.app). The
-stations, the schedule and the shows are theirs and the podcasters'. Static's name and logo
-are theirs and are not covered by this repo's license.
+stations, the schedule and the shows are theirs and the podcasters'. The integration's icon
+is Static's star, used with their permission. Static's name and logo are theirs and are not
+covered by this repo's license.

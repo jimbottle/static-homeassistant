@@ -106,9 +106,8 @@ jobs:
       - uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
         with:
           category: integration
-          # Every HACS check runs. The icon is the integration's own
-          # (custom_components/static_radio/brand/, drawn by tools/make_icon.py);
-          # Static's logo is Static's and is not used.
+          # Every HACS check runs. The icon is Static's star
+          # (custom_components/static_radio/brand/), used with their permission.
 
   build:
     runs-on: ubuntu-latest
