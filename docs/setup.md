@@ -17,12 +17,12 @@ the checks of 2026-12-22); a row tried again since then says so.
 | # | Step | How to tell it worked | Status |
 |---|---|---|---|
 | 1 | Copy `custom_components/static_radio/` into your configuration's `custom_components/` and restart Home Assistant. | The log has "Setup of domain static_radio" and no error from it. | Verified 2026-11-19 |
-| 2 | Settings → Devices & services → Add integration → **Static Radio (unofficial)**. | The integration appears, with a sensor for each of Static's stations showing the show that is on. | Verified 2026-11-19 (nine stations) |
+| 2 | Settings → Devices & services → Add integration → **Static Radio**. | The integration appears, with a sensor for each of Static's stations showing the show that is on. | Verified 2026-11-19 (nine stations) |
 | 3 | Give Home Assistant an address on your home network (Settings → System → Network). | A tuned speaker makes sound. Without the address, tuning fails with a message saying so. | Verified 2026-11-15 (sound); the failure message is tests only |
 
 ## The Configure screen
 
-Settings → Devices & services → Static Radio (unofficial) → **Configure**.
+Settings → Devices & services → Static Radio → **Configure**.
 
 | # | Step | How to tell it worked | Status |
 |---|---|---|---|
@@ -45,7 +45,7 @@ Settings → Devices & services → Static Radio (unofficial) → **Configure**.
 |---|---|---|---|
 | 11 | Enable a station's listeners sensor. | It shows Static's live count and updates no more than once a minute. | Tests only |
 | 12 | Add `examples/now-playing-card.yaml` to a dashboard. | Every station is listed with its Episode link, and a Support link when the show has one. | Tests only |
-| 13 | Open Media → Static Radio (unofficial) in the media browser. | Each station is listed and plays on a chosen speaker. | Not recorded since 2026-11-14; try again before a release |
+| 13 | Open Media → Static Radio in the media browser. | Each station is listed and plays on a chosen speaker. | Not recorded since 2026-11-14; try again before a release |
 
 ## The full dial experience (optional custom firmware)
 

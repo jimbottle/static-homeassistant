@@ -131,7 +131,7 @@ async def test_every_station_says_what_is_on(
         episode = _live(schedule, station.station_id, FIXTURE_NOW).episode
         state = _state(hass, entry, station.station_id)
         assert state.state == episode.feed_title
-        assert state.name == f"Static Radio (unofficial) {station.display_name}"
+        assert state.name == f"Static Radio {station.display_name}"
         assert state.attributes["episode"] == episode.title
         assert state.attributes["episode_url"] == (episode.episode_url or None)
         assert state.attributes["bulletin"] is episode.is_bulletin
@@ -344,7 +344,7 @@ async def test_a_station_static_renames_takes_its_new_name(
 ) -> None:
     aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
     await _set_up(hass, entry)
-    assert _state(hass, entry, "news_01").name == "Static Radio (unofficial) News"
+    assert _state(hass, entry, "news_01").name == "Static Radio News"
 
     raw: dict[str, Any] = json.loads(schedule_text)
     raw["categories"]["news_01"]["display_name"] = "Headlines"
@@ -352,7 +352,7 @@ async def test_a_station_static_renames_takes_its_new_name(
     aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
     await _move_to(hass, freezer, FIXTURE_NOW + REFRESH_INTERVAL + timedelta(seconds=5))
 
-    assert _state(hass, entry, "news_01").name == "Static Radio (unofficial) Headlines"
+    assert _state(hass, entry, "news_01").name == "Static Radio Headlines"
 
 
 async def test_a_reload_does_not_ask_any_feed_again(

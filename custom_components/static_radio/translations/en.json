@@ -2,12 +2,12 @@
   "config": {
     "step": {
       "user": {
-        "title": "Static Radio (unofficial)",
-        "description": "Plays the live stations of [Static Radio]({static_url}) on your media players. This is an unofficial integration, not affiliated with, endorsed by or supported by Static. It needs no account."
+        "title": "Static Radio",
+        "description": "Plays the live stations of [Static Radio]({static_url}) on your media players. This integration is not made by Static: questions go to its own repo. It needs no account."
       }
     },
     "create_entry": {
-      "default": "Open Configure on Static Radio (unofficial) to choose the speakers that can be tuned."
+      "default": "Open Configure on Static Radio to choose the speakers that can be tuned."
     }
   },
   "issues": {
@@ -19,7 +19,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Static Radio (unofficial)",
+        "title": "Static Radio",
         "description": "Choose the speakers that can be tuned to Static, and the phone a show's Support link is sent to when someone asks for it.",
         "data": {
           "speakers": "Speakers",

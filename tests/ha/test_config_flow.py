@@ -33,7 +33,7 @@ async def test_the_flow_shows_the_notice_then_creates_one_entry(
     done = await hass.config_entries.flow.async_configure(shown["flow_id"], {})
     await hass.async_block_till_done()
     assert done["type"] is FlowResultType.CREATE_ENTRY
-    assert "unofficial" in done["title"].lower()
+    assert done["title"] == "Static Radio"
     assert done["data"] == {}
     assert aioclient_mock.call_count == 1  # and setting it up asks once
 
@@ -43,7 +43,7 @@ def test_a_new_install_is_pointed_at_the_configure_screen() -> None:
     # config.create_entry.default string once it is added, so it says where to.
     strings = json.loads(TRANSLATIONS.read_text(encoding="utf-8"))
     assert strings["config"]["create_entry"]["default"] == (
-        "Open Configure on Static Radio (unofficial) to choose the speakers that can be tuned."
+        "Open Configure on Static Radio to choose the speakers that can be tuned."
     )
 
 

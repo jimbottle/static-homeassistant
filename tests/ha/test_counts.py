@@ -124,7 +124,7 @@ async def test_a_switched_on_sensor_shows_statics_number(
     assert nature is not None
     assert nature.state == "12"
     assert nature.attributes["unit_of_measurement"] == "listeners"
-    assert nature.name == "Static Radio (unofficial) Nature listeners"
+    assert nature.name == "Static Radio Nature listeners"
 
     # Static sent null for one station and left another out: both are unknown.
     for station_id in ("sleep_01", "work_01"):

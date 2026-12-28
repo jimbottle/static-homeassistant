@@ -714,7 +714,7 @@ async def test_an_open_stream_is_known_by_the_name_it_was_opened_with(
     freezer.move_to(START + REFRESH_INTERVAL + timedelta(seconds=90))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    sensor = hass.states.get("sensor.static_radio_unofficial_news")
+    sensor = hass.states.get("sensor.static_radio_news")
     assert sensor is not None
     assert sensor.name.endswith("Newsroom")
 

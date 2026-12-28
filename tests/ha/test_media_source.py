@@ -64,7 +64,7 @@ async def test_the_browser_lists_every_station_by_name_and_not_what_is_on(
 
     root = await media_source.async_browse_media(hass, ROOT)
 
-    assert root.title == "Static Radio (unofficial)"
+    assert root.title == "Static Radio"
     assert root.can_play is False
     assert root.children is not None
     assert len(root.children) == len(schedule.stations) == 9

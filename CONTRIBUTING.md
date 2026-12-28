@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. This is an unofficial Home Assistant integration for
+Thanks for helping. This is a Home Assistant integration for
 [Static Radio](https://staticradio.app). It is not made or supported by
 Static, so please report problems here, as an issue on this repository, and
 not to Static.
@@ -35,8 +35,8 @@ keeps these:
   one exception: before a first schedule is in hand, a request that never
   reached Static (no network yet) is tried again after a minute.
 - Every outbound request carries `User-Agent: HomeAssistant-Static/<version>`.
-- "unofficial" stays in the README title and the integration's name, and
-  Static is credited and linked.
+- The README says who makes the integration and that questions go to this
+  repo, and Static is credited and linked.
 
 `tests/test_ground_rules.py` and the stream tests check what can be checked.
 To see every request the integration makes, set the logger

@@ -80,7 +80,7 @@ def _ids(config: dict[str, Any]) -> list[Any]:
 def test_opens_with_a_plain_language_comment() -> None:
     first = OVERLAY.read_text(encoding="utf-8").splitlines()[0]
     assert first.startswith("# ")
-    assert "unofficial" in first
+    assert "Static Radio dial" in first
 
 
 def test_stock_config_is_the_release_tag() -> None:

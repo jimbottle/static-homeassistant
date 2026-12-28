@@ -1,4 +1,4 @@
-# Static Radio dial for the Home Assistant Voice Preview Edition (unofficial).
+# Static Radio dial for the Home Assistant Voice Preview Edition.
 #
 # An ESPHome overlay on the stock Voice PE firmware, beta release 26.11.0, that lets
 # the dial tune Static Radio stations. It is opt-in custom firmware: the
