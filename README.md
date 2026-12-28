@@ -69,12 +69,14 @@ It reads "unknown" until the speaker is first tuned:
 
 ## Install
 
-It needs Home Assistant 2026.12.2 or later, and installs through
-[HACS](https://hacs.xyz) as a custom repository:
+It needs Home Assistant 2026.12.2 or later, and installs through Home Assistant's
+own Marketplace, which took the place of HACS:
 
-1. HACS → ⋮ → Custom repositories → `https://github.com/jimbottle/static-homeassistant`,
-   type Integration. Then download **Static Radio** and restart Home
-   Assistant. Without HACS, unpack the zip from the
+1. Marketplace → **Add from a GitHub link** →
+   `https://github.com/jimbottle/static-homeassistant`, type Integration.
+   Marketplace asks you to connect a GitHub account for this. Then install
+   **Static Radio** and restart Home Assistant. Without Marketplace, unpack the
+   zip from the
    [latest release](https://github.com/jimbottle/static-homeassistant/releases/latest)
    into your Home Assistant configuration folder (it holds
    `custom_components/static_radio/`), then restart.
