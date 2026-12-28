@@ -1,8 +1,8 @@
 """Setup and options from Home Assistant's UI.
 
 Adding the integration asks for nothing: Static's interface is public and
-needs no account. The one step says what is being added, and that it is
-unofficial. Nothing is fetched here, so adding the integration costs Static
+needs no account. The one step says what is being added, and that Static does
+not make it. Nothing is fetched here, so adding the integration costs Static
 one schedule request, made at setup, and not two.
 
 The Configure screen holds the choices that belong to a home:

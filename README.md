@@ -1,8 +1,9 @@
-# Static Radio for Home Assistant (unofficial)
+# Static Radio for Home Assistant
 
-An unofficial Home Assistant integration for [Static Radio](https://staticradio.app), the
-live radio dial made of podcasts. It is not affiliated with, endorsed by or supported by
-Static, and it is not endorsed by Home Assistant.
+A Home Assistant integration for [Static Radio](https://staticradio.app), the live radio dial
+made of podcasts. It is made by [@jimbottle](https://github.com/jimbottle), not by Static or
+Home Assistant. Questions and problems go to
+[this repo's issues](https://github.com/jimbottle/static-homeassistant/issues), not to Static.
 
 **Status: 0.1.0 is the first release.** A tuned speaker gets its station live, and it has
 been heard doing so on one Home Assistant Voice Preview Edition through Music Assistant.
@@ -72,12 +73,12 @@ It needs Home Assistant 2026.12.2 or later, and installs through
 [HACS](https://hacs.xyz) as a custom repository:
 
 1. HACS → ⋮ → Custom repositories → `https://github.com/jimbottle/static-homeassistant`,
-   type Integration. Then download **Static Radio (unofficial)** and restart Home
+   type Integration. Then download **Static Radio** and restart Home
    Assistant. Without HACS, unpack the zip from the
    [latest release](https://github.com/jimbottle/static-homeassistant/releases/latest)
    into your Home Assistant configuration folder (it holds
    `custom_components/static_radio/`), then restart.
-2. Settings → Devices & services → Add integration → **Static Radio (unofficial)**. It
+2. Settings → Devices & services → Add integration → **Static Radio**. It
    needs no account.
 3. Open the integration's **Configure** screen and choose the speakers that can be tuned
    to Static, the phone a show's Support link is sent to (or none, to have it read out),
@@ -249,7 +250,7 @@ by `scripts/dist.sh`, attached to it.
 
 Open an issue at https://github.com/jimbottle/static-homeassistant/issues with your Home
 Assistant version, the speaker, and the log lines from `custom_components.static_radio`.
-This integration is unofficial: please report its problems here, not to Static.
+Static does not make this integration: please report its problems here, not to them.
 
 ## License
 

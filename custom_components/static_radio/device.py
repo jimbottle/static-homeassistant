@@ -9,7 +9,7 @@ from .const import DOMAIN, STATIC_URL, TITLE
 
 
 def service_device(entry: ConfigEntry) -> DeviceInfo:
-    """Static Radio (unofficial), shown as a service, linking to Static."""
+    """Static Radio, shown as a service, linking to Static."""
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
         name=TITLE,

@@ -1,11 +1,11 @@
-"""Static Radio for Home Assistant (unofficial).
+"""Static Radio for Home Assistant.
 
 Plays Static Radio's (https://staticradio.app) live stations on Home Assistant
 media players. This file is where Home Assistant starts and stops the
 integration: it builds the one schedule client the whole install shares and
 hands it to the coordinator.
 
-Not affiliated with, endorsed by or supported by Static.
+Not made by Static: questions go to this repo.
 """
 
 from __future__ import annotations

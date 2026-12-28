@@ -31,7 +31,7 @@ content: |-
   {%- endmacro %}
   {%- for id in integration_entities('static_radio') | sort
       if state_attr(id, 'station_id') is not none and state_attr(id, 'episode') is not none %}
-  {%- set name = state_attr(id, 'friendly_name') | replace('Static Radio (unofficial) ', '') %}
+  {%- set name = state_attr(id, 'friendly_name') | replace('Static Radio ', '') %}
   {%- set episode_url = state_attr(id, 'episode_url') %}
   {%- set support_url = state_attr(id, 'support_url') %}
   **{{ text(name) }}**{% if has_value(id) %} · {{ text(states(id)) }}{% endif %}<br>{{ text(state_attr(id, 'episode')) }}<br>
@@ -40,5 +40,5 @@ content: |-
   {%- if support_url %}[Support]({{ href(support_url) }}){% endif %}
 
   {% endfor %}
-  Stations by [Static Radio](https://staticradio.app). This card is from an
-  unofficial integration, not made or supported by Static.
+  Stations by [Static Radio](https://staticradio.app). This card is not
+  made by Static: questions go to [its own repo](https://github.com/jimbottle/static-homeassistant).

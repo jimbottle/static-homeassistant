@@ -98,7 +98,7 @@ async def test_the_card_shows_both_links_for_a_show_and_no_support_link_for_a_bu
             assert f"[Episode]({episode.episode_url}) · [Support]({SUPPORT})" in block
 
     assert "[Static Radio](https://staticradio.app)" in rendered
-    assert "unofficial" in rendered
+    assert "not made by Static" in " ".join(rendered.split())
 
 
 # Titles, show names and addresses that try to make markdown of their own.
@@ -208,7 +208,7 @@ async def test_titles_and_addresses_cannot_add_links_or_markdown_to_the_card(
             )
         _assert_plain_text_around_the_links(block)
 
-    assert rendered.endswith("not made or supported by Static.")
+    assert rendered.endswith("(https://github.com/jimbottle/static-homeassistant).")
 
 
 async def test_a_show_with_no_name_in_the_schedule_still_has_its_station_on_the_card(

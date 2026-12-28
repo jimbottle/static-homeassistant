@@ -1,6 +1,6 @@
 """Static's stations in Home Assistant's media browser.
 
-Opening "Static Radio (unofficial)" in the media browser lists the stations in
+Opening "Static Radio" in the media browser lists the stations in
 dial order, by name. Opening a station shows what is on it right now: the show
 and episode, with the episode's art, and beneath it the address of the
 episode's page and, for a show that has one, of its Support page.

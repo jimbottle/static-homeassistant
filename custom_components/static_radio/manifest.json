@@ -1,6 +1,6 @@
 {
   "domain": "static_radio",
-  "name": "Static Radio (unofficial)",
+  "name": "Static Radio",
   "after_dependencies": [
     "assist_pipeline",
     "ffmpeg",
