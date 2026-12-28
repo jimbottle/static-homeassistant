@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries are generated from Conventional Commits by [git-cliff](https://git-cliff.org).
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- Use Static's star as the integration's icon (#109) ([2cecc6e](https://github.com/jimbottle/static-homeassistant/commit/2cecc6eb683961d34c34f9ea701fef891d7d3188))
+- Name the integration Static Radio (#110) ([bd400a8](https://github.com/jimbottle/static-homeassistant/commit/bd400a8fd2a2ae986d1714311532191800450618))
+
+[0.2.0]: https://github.com/jimbottle/static-homeassistant/compare/v0.1.0...v0.2.0
 ## [0.1.0] - 2026-12-28
 
 ### Added
