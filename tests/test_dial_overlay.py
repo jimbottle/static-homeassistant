@@ -2,11 +2,12 @@
 
 `esphome/static-dial.yaml` changes the stock Voice PE firmware as little as it
 can, so that it stays a small file on top of a 2,000-line one. These tests
-hold it to that: it is pinned to the stock release, it extends five stock ids
+hold it to that: it is pinned to the stock release, it extends six stock ids
 and uses ten more by name (STOCK_IDS_USED, which a move to a new stock release
 checks one by one), it boots with stock behaviour, and it keeps Wi-Fi details
-out of the repo. The full compile is run by hand with ESPHome (see the file's
-opening comment); it needs the network and minutes, so it is not here.
+and the firmware upload key out of the repo. The full compile is run by hand
+with ESPHome (see the file's opening comment); it needs the network and
+minutes, so it is not here.
 """
 
 import re
@@ -72,7 +73,7 @@ def _walk(node: Any) -> list[Any]:
 def _ids(config: dict[str, Any]) -> list[Any]:
     return [
         item["id"]
-        for key in ("globals", "number", "light", "sensor", "event", "switch", "script")
+        for key in ("ota", "globals", "number", "light", "sensor", "event", "switch", "script")
         for item in config.get(key, [])
     ]
 
@@ -101,7 +102,7 @@ def test_build_command_names_the_release_that_built_the_stock_image() -> None:
     assert "esphome==2026.11.0b4 compile" in OVERLAY.read_text(encoding="utf-8")
 
 
-def test_reaches_into_stock_by_five_ids_only() -> None:
+def test_reaches_into_stock_by_six_ids_only() -> None:
     config = _load()
     touched = {
         item_id.value
@@ -109,6 +110,7 @@ def test_reaches_into_stock_by_five_ids_only() -> None:
         if isinstance(item_id, Tagged) and item_id.tag == "!extend"
     }
     assert touched == {
+        "ota_esphome",  # an upload needs a key
         "dial",
         "button_press_event",
         "voice_assistant_leds",  # one more effect for the ring
@@ -219,7 +221,18 @@ def test_wifi_comes_from_an_uncommitted_secrets_file() -> None:
     example = yaml.safe_load(
         (REPO / "esphome" / "secrets.example.yaml").read_text(encoding="utf-8")
     )
-    assert set(example) == {"wifi_ssid", "wifi_password"}
+    assert set(example) == {"wifi_ssid", "wifi_password", "ota_encryption_key"}
+
+
+def test_a_firmware_upload_needs_a_key_from_the_secrets_file() -> None:
+    # An `encryption` block is what makes the device refuse an upload without
+    # the key, and nothing beside the key may loosen that (ESPHome has an
+    # `allow_plaintext_upload`).
+    (ota,) = _load()["ota"]
+    assert ota == {
+        "id": Tagged("!extend", "ota_esphome"),
+        "encryption": {"key": Tagged("!secret", "ota_encryption_key")},
+    }
 
 
 def test_a_turn_that_tunes_shows_the_station_and_any_other_shows_the_volume() -> None:
