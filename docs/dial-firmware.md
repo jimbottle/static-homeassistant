@@ -25,6 +25,7 @@ has not been.
 | Volume the rest of the time | Turn | Turn, unchanged |
 | The ring while tuning | The volume display, which jumps as the volume is moved and put back, and shows red if the volume touches 0 | One LED for the station the dial is on, for 3 s after the last click |
 | A click | Read from a volume change, about 0.15 s later | Reported by the device itself |
+| Firmware uploads over the network | Taken from anyone on it | Refused without your key |
 | Firmware updates | Offered by the device | Rebuild and flash the overlay for each stock release |
 
 Everything else is the stock firmware's own configuration, pulled from its
@@ -52,6 +53,8 @@ lights whole under a held button.
 - The device's own firmware update entity, and Bluetooth set-up of Wi-Fi.
   The overlay is built from the stock configuration without the factory
   image's extras, and gets its Wi-Fi from a file at build time.
+- Uploads without your key. If you lose the key, the device can only be
+  flashed over USB.
 - Stock updates as they come out. A new stock release needs the overlay's
   three pins moved to it (the release tag, the `voice_kit` commit and the
   ESPHome release), a compile, and a flash.
@@ -64,13 +67,33 @@ lights whole under a held button.
    not used, so a network it cannot join leaves the device off the network
    until it is flashed again over USB (step 3, with the device's USB port in
    place of its address).
+
+   Make a key with `openssl rand -base64 32`, put it in the same file as
+   `ota_encryption_key`, and keep a copy in your password manager. Once the
+   overlay is on the device, firmware can only be sent over the network with
+   this key. It is not the key Home Assistant uses to talk to the device, which
+   stays as it is.
 2. Compile, from the `esphome/` folder:
    `uvx esphome==2026.11.0b4 compile static-dial.yaml`
-3. Flash over the network, with the device on stock firmware and on Wi-Fi:
+3. Flash. The first time, the device does not have your key yet, so send the
+   image by itself, from the `esphome/` folder:
+   `uvx esphome==2026.11.0b4 upload --file .esphome/build/home-assistant-voice/build/firmware.ota.bin --device <the device's address>`
+
+   This one upload is not encrypted, and the image holds your Wi-Fi password
+   and the key. On a network you do not trust, flash over USB instead:
+   `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <the USB port>`
+
+   Every time after that, the key goes along by itself:
    `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <the device's address>`
+
+   Do the same first upload again if the device has been back on stock, or
+   still runs an overlay built before the key was added.
 4. In Home Assistant, the device shows "Static dial", "Static dial: hold to
    tune" and "Static dial station". If the integration's Configure screen
    already has the speaker's "Button press" entity, reload the integration.
+5. Check that the key is needed: send the image by itself again, as in step 3.
+   The device should refuse it, saying it "requires an encrypted OTA
+   connection".
 
 ## Going back to stock
 
@@ -81,6 +104,8 @@ lights whole under a held button.
   the stock release at
   <https://github.com/esphome/home-assistant-voice-pe/releases> and send it
   with `uvx esphome==2026.11.0b4 upload static-dial.yaml --device <address> --file <the image>`.
+  Your key goes along from `secrets.yaml`. Stock firmware does not ask for a
+  key, so from then on anyone on the network can send the device firmware again.
 
 Then reload the integration: until then the double press does nothing. The
 integration looks for the "Static dial" switch in Home Assistant's entity
@@ -91,7 +116,7 @@ back on stock; if yours still show, remove them before the reload.
 Tried on 2026-12-22, over the network to stock 26.9.0: the upload took 28 s,
 and the device rejoined the Wi-Fi it remembered from its first set-up and kept
 its name, its encryption key and its wake word. Putting the overlay back was
-the upload in [Install](#install), step 3. Check the volume after each flash:
+the upload in [Install](#install), step 3. The overlay had no key then. Check the volume after each flash:
 the reference speaker came back from the second one at 0.74, having been at
 0.10.
 
@@ -121,6 +146,8 @@ anything, and the stock 26.11.0 beta itself was not tried.
 | Going back to stock by USB | Not yet |
 | Rebased on the 26.11.0 beta (wake word audio for Home Assistant 2026.12's second opinion), built with ESPHome 2026.11.0b4 | Done 2026-12-11: 2,871,167 bytes, 35.3 % of flash, 43.0 % of RAM; `wake_word_audio` buffer 1500 ms in the config |
 | 26.11.0 overlay flashed over the network | Done 2026-12-11. Name, key, wake word settings and the three dial entities kept; the new timer list entity appeared |
+| The overlay with an upload key required, compiled in full | Done 2026-12-29: 2,871,147 bytes, 35.3 % of flash, 43.0 % of RAM |
+| An upload with no key or a wrong one is refused, and one with the key is taken | Verified 2026-12-29 on a small ESPHome 2026.11.0b4 test build with the same setting, run on a computer. On the speaker: not yet |
 | The dial on the 26.11.0 overlay | Verified 2026-12-22: every station round the dial both ways, one click at a time and on a quick turn |
 
 The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11. That beta is the

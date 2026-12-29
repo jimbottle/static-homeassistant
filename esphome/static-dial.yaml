@@ -30,8 +30,8 @@
 # home-assistant-voice-pe#653). 26.9.0 is the last stable base: to go back,
 # set both refs below to 26.9.0 / 2644f4c794271d735d182ca7ebf899ed46164f4e and
 # build with esphome==2026.6.0.
-# Wi-Fi comes from esphome/secrets.yaml (see secrets.example.yaml), which is
-# never committed. Credit and stations: https://staticradio.app
+# Wi-Fi and the firmware upload key come from esphome/secrets.yaml (see
+# secrets.example.yaml), which is never committed. Credit and stations: https://staticradio.app
 packages:
   voice_pe:
     url: https://github.com/esphome/home-assistant-voice-pe
@@ -49,6 +49,13 @@ external_components:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+
+ota:
+  # The stock block has no key of its own and takes an upload from anyone on
+  # the network. With a key here, the device refuses an upload without it.
+  - id: !extend ota_esphome
+    encryption:
+      key: !secret ota_encryption_key
 
 globals:
   # True while the last turn of the dial was one that tunes.
