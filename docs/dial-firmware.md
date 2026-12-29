@@ -147,7 +147,8 @@ anything, and the stock 26.11.0 beta itself was not tried.
 | Rebased on the 26.11.0 beta (wake word audio for Home Assistant 2026.12's second opinion), built with ESPHome 2026.11.0b4 | Done 2026-12-11: 2,871,167 bytes, 35.3 % of flash, 43.0 % of RAM; `wake_word_audio` buffer 1500 ms in the config |
 | 26.11.0 overlay flashed over the network | Done 2026-12-11. Name, key, wake word settings and the three dial entities kept; the new timer list entity appeared |
 | The overlay with an upload key required, compiled in full | Done 2026-12-29: 2,871,147 bytes, 35.3 % of flash, 43.0 % of RAM |
-| An upload with no key or a wrong one is refused, and one with the key is taken | Verified 2026-12-29 on a small ESPHome 2026.11.0b4 test build with the same setting, run on a computer. On the speaker: not yet |
+| An upload with no key or a wrong one is refused, and one with the key is taken | Verified 2026-12-29 on a small ESPHome 2026.11.0b4 test build with the same setting, run on a computer |
+| The overlay with an upload key, flashed over the network with the image sent by itself | Done 2026-12-29: 24 s, and the device was back with the same settings and volume. It then refused the same image sent again without the key, and took the key in ESPHome's own key check, which sends no firmware |
 | The dial on the 26.11.0 overlay | Verified 2026-12-22: every station round the dial both ways, one click at a time and on a quick turn |
 
 The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11. That beta is the
