@@ -20,7 +20,6 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 OVERLAY = REPO / "esphome" / "static-dial.yaml"
 
-STOCK_RELEASE = "26.11.0"
 # The commit the 26.11.0 tag points to (docs/dial-firmware.md).
 STOCK_COMMIT = "c16a4d010f39b06e6b14ef9aea85e2f5f280e20a"
 
@@ -84,10 +83,10 @@ def test_opens_with_a_plain_language_comment() -> None:
     assert "Static Radio dial" in first
 
 
-def test_stock_config_is_the_release_tag() -> None:
+def test_stock_config_is_pinned_to_the_release_commit() -> None:
     package = _load()["packages"]["voice_pe"]
     assert package["url"] == "https://github.com/esphome/home-assistant-voice-pe"
-    assert package["ref"] == STOCK_RELEASE
+    assert package["ref"] == STOCK_COMMIT
     assert package["files"] == ["home-assistant-voice.yaml"]
 
 
