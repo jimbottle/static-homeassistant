@@ -3,7 +3,9 @@
 The sensor's state is the show's name. Its attributes carry the episode, the
 link to the episode's page and, for a show that has one, the link to its
 Support page: Static asks that the two be shown together wherever now-playing
-is shown, and that a bulletin never has a Support link. The cover art is the
+is shown, and that a bulletin never has a Support link. They also carry the
+station's place on the dial, so a dashboard can list stations in the order
+Static's own app does. The cover art is the
 entity's picture when the schedule gives a web address for it; a few shows'
 art is built into Static's own apps, and those fall back to the icon.
 
@@ -137,11 +139,19 @@ class NowPlayingSensor(CoordinatorEntity[StaticCoordinator], SensorEntity):
             return None
         return {
             "station_id": self._station_id,
+            "dial_position": self._dial_position(),
             "episode": episode.title,
             "episode_url": web_link(episode.episode_url),
             "support_url": self._support_url,
             "bulletin": episode.is_bulletin,
         }
+
+    def _dial_position(self) -> int | None:
+        """The station's place on Static's dial: 1 is the first."""
+        for position, station in enumerate(self.coordinator.data.stations, start=1):
+            if station.station_id == self._station_id:
+                return position
+        return None
 
     # -- keeping up with the station -----------------------------------------
 

@@ -51,7 +51,7 @@ shows every station with its Episode and Support links.
 These were taken on a test install of Home Assistant Core 2026.12.2 with nothing tuned.
 What is on changes all day, so you will see other shows.
 
-The example card. Two of the shows on air had a Support link:
+The example card, in the order the Static app shows its stations. Two of the shows on air had a Support link:
 
 <img src="docs/images/now-playing-card.png" width="380"
   alt="The example card: each station's show and episode with an Episode link, and a Support link beside it for two shows">

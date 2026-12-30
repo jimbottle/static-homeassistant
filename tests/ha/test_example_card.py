@@ -241,3 +241,32 @@ async def test_a_show_with_no_name_in_the_schedule_still_has_its_station_on_the_
     assert block.startswith(f"**{name}**<br>")
     assert "unknown" not in block
     assert "[Episode](" in block
+
+
+async def test_the_card_lists_stations_in_the_dials_order(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(FIXTURE_NOW)
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    content = yaml.safe_load(CARD.read_text(encoding="utf-8"))["content"]
+
+    def listed() -> list[str]:
+        rendered = str(Template(content, hass).async_render())
+        return re.findall(r"^\*\*(.+?)\*\*", rendered, re.MULTILINE)
+
+    dial = [s.display_name for s in parse_schedule(json.loads(schedule_text)).stations]
+    assert dial != sorted(dial, key=str.lower)
+    assert listed() == dial
+
+    # Release 0.2.0 has no dial_position: the card still lists every station.
+    for state in hass.states.async_all("sensor"):
+        without = {k: v for k, v in state.attributes.items() if k != "dial_position"}
+        hass.states.async_set(state.entity_id, state.state, without)
+    assert listed() == sorted(dial, key=str.lower)
