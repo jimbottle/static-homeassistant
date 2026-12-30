@@ -24,3 +24,15 @@ spikes/**/*.mp3
 # ESPHome build output and Wi-Fi secrets for the dial overlay
 esphome/.esphome/
 esphome/secrets.yaml
+
+# Local only: agent setup, issue tracker data and session notes. A pre-commit
+# hook refuses them too, because git add -f gets past this list.
+/CLAUDE.md
+/AGENTS.md
+/.claude/
+/.mcp.json
+/.roborev.toml
+/.roborev/
+/.beads/
+QUEUE.md
+HANDOFF*
