@@ -127,9 +127,10 @@ async def test_every_station_says_what_is_on(
     await _set_up(hass, entry)
 
     assert len(schedule.stations) == 9
-    for station in schedule.stations:
+    for position, station in enumerate(schedule.stations, start=1):
         episode = _live(schedule, station.station_id, FIXTURE_NOW).episode
         state = _state(hass, entry, station.station_id)
+        assert state.attributes["dial_position"] == position
         assert state.state == episode.feed_title
         assert state.name == f"Static Radio {station.display_name}"
         assert state.attributes["episode"] == episode.title
@@ -333,6 +334,28 @@ async def test_the_sensors_follow_the_schedule_in_hand_past_its_day(
     await _move_to(hass, freezer, late)
     state = _state(hass, entry, "nature_01")
     assert state.state == _live(schedule, "nature_01", late).episode.feed_title
+
+
+async def test_the_stations_move_up_the_dial_when_one_leaves_it(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    schedule_text: str,
+    schedule: Schedule,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    aioclient_mock.get(SCHEDULE_URL, text=schedule_text)
+    await _set_up(hass, entry)
+    first, second = (s.station_id for s in schedule.stations[:2])
+    assert _state(hass, entry, second).attributes["dial_position"] == 2
+
+    raw: dict[str, Any] = json.loads(schedule_text)
+    del raw["categories"][first]
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(SCHEDULE_URL, text=json.dumps(raw))
+    await _move_to(hass, freezer, FIXTURE_NOW + REFRESH_INTERVAL + timedelta(seconds=5))
+
+    assert _state(hass, entry, second).attributes["dial_position"] == 1
 
 
 async def test_a_station_static_renames_takes_its_new_name(
