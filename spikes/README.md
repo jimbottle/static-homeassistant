@@ -51,7 +51,7 @@ is the lead a real stream would use; it is the spread that a lead cannot fix.
 
 ```bash
 # 1. On a machine the player can reach, with an accurate clock:
-uv run python spikes/click_track/server.py --host 0.0.0.0 --port 8765
+uv run python spikes/click_track/server.py --host <that machine> --port 8765
 
 # 2. Tune the player to http://<that machine>:8765/click.flac?lead=1.0
 
