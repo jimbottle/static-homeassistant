@@ -56,8 +56,8 @@ lights whole under a held button.
 - Uploads without your key. If you lose the key, the device can only be
   flashed over USB.
 - Stock updates as they come out. A new stock release needs the overlay's
-  three pins moved to it (the release tag, the `voice_kit` commit and the
-  ESPHome release), a compile, and a flash.
+  three pins moved to it (the release's commit, twice, and the ESPHome
+  release), a compile, and a flash.
 
 ## Install
 
@@ -153,7 +153,7 @@ anything, and the stock 26.11.0 beta itself was not tried.
 
 The overlay followed the stock firmware onto the **26.11.0 beta** on 2026-12-11. That beta is the
 firmware Home Assistant 2026.12's Labs "Next-generation voice" needs. To go back to the stable base,
-set the package ref to `26.9.0`, the voice_kit ref to `2644f4c794271d735d182ca7ebf899ed46164f4e`,
+set the package ref and the voice_kit ref to `2644f4c794271d735d182ca7ebf899ed46164f4e`,
 and build and upload with `esphome==2026.6.0`.
 
 The 26.11.0 tag points to `c16a4d010f39b06e6b14ef9aea85e2f5f280e20a` (2026-11-13), and its

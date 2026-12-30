@@ -657,7 +657,7 @@ def click_server(dry_run: bool):  # type: ignore[no-untyped-def]
         yield
         return
     server = subprocess.Popen(  # noqa: S603
-        [sys.executable, str(HERE / "server.py"), "--host", "0.0.0.0", "--port", str(PORT)],  # noqa: S104
+        [sys.executable, str(HERE / "server.py"), "--host", need("SPIKE_HOST"), "--port", str(PORT)],
         stdout=(OUT / "server.out").open("a"),
         stderr=subprocess.STDOUT,
     )

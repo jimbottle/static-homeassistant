@@ -18,7 +18,7 @@ whatever connected, so it is written under spikes/out/, which is not tracked.
 
 Run on a machine the player can reach:
 
-    uv run python spikes/click_track/server.py --host 0.0.0.0 --port 8765
+    uv run python spikes/click_track/server.py --host <this machine's address> --port 8765
 
 Needs ffmpeg on PATH (it does the FLAC encoding).
 """
