@@ -36,6 +36,14 @@ repos:
     - revert
 - repo: local
   hooks:
+  # These can run commands on the machine of whoever checks the branch out
+  # (git hooks, an agent's start-up hooks), and hold notes about a home.
+  - id: local-only-files
+    name: refuse agent, tracker and session files
+    entry: 'These files stay on one machine; see "Local only" in .gitignore:'
+    language: fail
+    types: []  # symlinks too
+    files: (?i)^(CLAUDE\.md|AGENTS\.md|\.mcp\.json|\.roborev\.toml|(\.claude|\.beads|\.roborev)(/.*)?)$|(^|/)(QUEUE\.md|HANDOFF[^/]*)$
   - id: no-ai-bylines
     name: refuse AI bylines and session links
     entry: 'Co-Authored-By: *(Claude|Copilot|Cursor)|noreply@anthropic\.com|Generated with \[?Claude|^Claude-Session:|claude\.ai/code/session_'
